@@ -4,7 +4,7 @@ import { Socket } from "node:net";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { pipeline, Readable } from "node:stream";
 import { promisify } from "node:util";
-import { decode, encodingExists } from "iconv-lite";
+import { decode } from "iconv-lite";
 import * as auth from "./auth.ts";
 import * as config from "./config.ts";
 import { generateDeviceId, once, setTimeoutPromise } from "./util.ts";
@@ -1349,12 +1349,12 @@ async function clientError(
 }
 
 function decodeString(buffer: Buffer, charset: string): string | null {
+  if (Buffer.isEncoding(charset)) return buffer.toString(charset);
   try {
-    return buffer.toString(charset as BufferEncoding);
+    return decode(buffer, charset);
   } catch {
-    if (encodingExists(charset)) return decode(buffer, charset);
+    return null;
   }
-  return null;
 }
 
 async function listenerAsync(
