@@ -49,6 +49,9 @@ const SERVER_NAME = `GenieACS/${VERSION}`;
 // Leaves a segment for derived paths (e.g. "Obj.*", "Param:writable")
 const MAX_PARAM_LENGTH = Path.MAX_LENGTH - 1;
 
+// Seconds; bounds how long an abandoned session holds its lock and memory
+const MAX_SESSION_TIMEOUT = 300;
+
 const NAMESPACES = {
   "1.0": {
     "soap-enc": "http://schemas.xmlsoap.org/soap/encoding/",
@@ -1004,13 +1007,17 @@ export function request(
         case "ID":
           idEl = c;
           break;
-        case "sessionTimeout":
+        case "SessionTimeout":
           sessionTimeoutEl = c;
           break;
       }
     }
     if (idEl) rpc.id = decodeEntities(idEl.text);
-    if (sessionTimeoutEl) rpc.sessionTimeout = parseInt(sessionTimeoutEl.text);
+    if (sessionTimeoutEl) {
+      const timeout = parseInt(sessionTimeoutEl.text);
+      if (timeout > 0)
+        rpc.sessionTimeout = Math.min(timeout, MAX_SESSION_TIMEOUT);
+    }
   }
 
   const methodElement = bodyElement.children[0];
