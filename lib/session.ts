@@ -57,6 +57,27 @@ const VALID_PARAM_TYPES = new Set([
   "xsd:hexBinary",
 ]);
 
+// Roots GenieACS keeps its own data under (see processDeclarations)
+const RESERVED_ROOTS = [
+  "DeviceID",
+  "Events",
+  "Tags",
+  "Reboot",
+  "FactoryReset",
+  "VirtualParameters",
+  "Downloads",
+  "Uploads",
+];
+
+// A CPE can't report parameters under those roots, or with segments starting
+// with "_", which clash with the attribute fields devices are stored with
+function isReservedPath(path: Path): boolean {
+  return (
+    RESERVED_ROOTS.includes(path.segments[0] as string) ||
+    path.segments.some((s) => (s as string).startsWith("_"))
+  );
+}
+
 function initDeviceData(): DeviceData {
   return {
     paths: new PathSet(),
@@ -234,6 +255,7 @@ export async function inform(
 
   for (const p of rpcReq.parameterList) {
     const path = p[0];
+    if (isReservedPath(path)) continue;
     params.push([
       path.toString(),
       timestamp,
@@ -3108,16 +3130,7 @@ export async function rpcResponse(
     }
 
     if (!root.length) {
-      for (const n of [
-        "DeviceID",
-        "Events",
-        "Tags",
-        "Reboot",
-        "FactoryReset",
-        "VirtualParameters",
-        "Downloads",
-        "Uploads",
-      ]) {
+      for (const n of RESERVED_ROOTS) {
         const p = sessionContext.deviceData.paths.get(n);
         if (p && sessionContext.deviceData.attributes.has(p))
           sessionContext.deviceData.timestamps.set(p, timestamp);
@@ -3129,8 +3142,11 @@ export async function rpcResponse(
 
     for (const [path, object, writable] of rpcRes.parameterList) {
       if (
-        !path.toString().startsWith(rpcReq.parameterPath) &&
-        !(`${path.toString()}.` === rpcReq.parameterPath && !rpcReq.nextLevel)
+        isReservedPath(path) ||
+        (!path.toString().startsWith(rpcReq.parameterPath) &&
+          !(
+            `${path.toString()}.` === rpcReq.parameterPath && !rpcReq.nextLevel
+          ))
       ) {
         logger.accessWarn({
           sessionContext: sessionContext,
