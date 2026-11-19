@@ -32,12 +32,23 @@ export function escapeRegExp(str: string): string {
 }
 
 export function encodeTag(tag: string): string {
-  return encodeURIComponent(tag)
+  let res: string;
+  try {
+    res = encodeURIComponent(tag);
+  } catch {
+    // Per ECMA-262 (Encode), lone surrogates are the only thing that makes
+    // encodeURIComponent() throw; encode them as U+FFFD, as they're stored
+    res = encodeURIComponent(tag.replace(/\p{Surrogate}/gu, "\uFFFD"));
+  }
+  // Escape the "x" of a literal "0x" that decodeTag() would read as an
+  // escape. This runs before "%" and escaped "x"s turn into "0x", so the
+  // lookahead counts them as "0" (e.g. "0xA!" must not become "0xA0x21")
+  return res
     .replace(
       /[!~*'().]/g,
       (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase(),
     )
-    .replace(/0x(?=[0-9A-Z]{2})/g, "0%78")
+    .replace(/0x(?=(?:0x)*[0-9A-Z][0-9A-Z%])/g, "0%78")
     .replace(/%/g, "0x");
 }
 

@@ -126,7 +126,8 @@ function parameterPath(name: string): Path {
 function event(xml: Element): string[] {
   return xml.children
     .filter((n) => n.localName === "EventStruct")
-    .map((c) => requireChild(c, "EventCode").text);
+    .map((c) => requireChild(c, "EventCode").text)
+    .filter((code) => code);
 }
 
 function parameterInfoList(xml: Element): [Path, boolean, boolean][] {
