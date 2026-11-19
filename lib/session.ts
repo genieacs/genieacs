@@ -38,8 +38,6 @@ import {
   Upload,
   Reboot,
   FactoryReset,
-  AddObjectResponse,
-  GetParameterValuesResponse,
 } from "./types.ts";
 import { getRequestOrigin } from "./forwarded.ts";
 import * as logger from "./logger.ts";
@@ -2898,12 +2896,13 @@ export async function rpcResponse(
   if (!rpcReq.next) {
     sessionContext.rpcRequest = undefined;
   } else if (rpcReq.next === "getInstanceKeys") {
+    if (rpcRes.name !== "AddObjectResponse")
+      return invalidResponse("Response name does not match request name");
     const parameterNames = [];
     const instanceValues: Record<string, string> = {};
     const req = rpcReq as AddObject;
-    const res = rpcRes as AddObjectResponse;
     for (const [k, v] of Object.entries(req.instanceValues)) {
-      const n = `${req.objectName}${res.instanceNumber}.${k}`;
+      const n = `${req.objectName}${rpcRes.instanceNumber}.${k}`;
       parameterNames.push(n);
       instanceValues[n] = v;
     }
@@ -2923,12 +2922,14 @@ export async function rpcResponse(
       sessionContext.rpcRequest = r;
     }
   } else if (rpcReq.next === "setInstanceKeys") {
+    if (rpcRes.name !== "GetParameterValuesResponse")
+      return invalidResponse("Response name does not match request name");
     const req = rpcReq as GetParameterValues & {
       instanceValues: Record<string, string>;
     };
-    const res = rpcRes as GetParameterValuesResponse;
     const parameterList: [string, string | number | boolean, string][] = [];
-    for (const p of res.parameterList) {
+    for (const p of rpcRes.parameterList) {
+      if (!Object.hasOwn(req.instanceValues, p[0].toString())) continue;
       if (p[1] !== req.instanceValues[p[0].toString()]) {
         const v = device.sanitizeParameterValue([
           req.instanceValues[p[0].toString()],
