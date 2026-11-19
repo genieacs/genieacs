@@ -14,7 +14,7 @@ export function estimateGpnCount(
   gpnPatterns: [Path, number][],
   depth = 0,
 ): number {
-  const children: { [segment: string]: [Path, number][] } = {};
+  const children = new Map<string, [Path, number][]>();
   const wildcardChildren: [Path, number][] = [];
   let wildcardDiscovered = false;
   let gpnCount = 0;
@@ -41,8 +41,9 @@ export function estimateGpnCount(
     if (k === "*") {
       wildcardChildren.push(pattern);
     } else {
-      children[k] = children[k] || [];
-      children[k].push(pattern);
+      const child = children.get(k);
+      if (child) child.push(pattern);
+      else children.set(k, [pattern]);
     }
   }
 
@@ -52,8 +53,8 @@ export function estimateGpnCount(
       estimateGpnCount(wildcardChildren, depth + 1) * WILDCARD_MULTIPLIER;
   }
 
-  for (const k of Object.keys(children)) {
-    const c = estimateGpnCount(children[k].concat(wildcardChildren), depth + 1);
+  for (const child of children.values()) {
+    const c = estimateGpnCount(child.concat(wildcardChildren), depth + 1);
     wildcardGpnCount -= c;
     gpnCount += c;
   }
