@@ -699,8 +699,12 @@ function Inform(xml: Element): InformRequest {
   if (deviceIdEl) {
     for (const cc of deviceIdEl.children) {
       const n = cc.localName;
-      if (n in deviceId)
-        deviceId[n as keyof typeof deviceId] = decodeEntities(cc.text);
+      if (!(n in deviceId)) continue;
+      const v = decodeEntities(cc.text);
+      // TR-069 caps these at 64 characters (Table 39) and allows rejecting
+      // longer strings (A.2.1). Unbounded, they make the device ID too long
+      if (v.length > 64) throw new Error("Missing or invalid DeviceId element");
+      deviceId[n as keyof typeof deviceId] = v;
     }
   }
 
