@@ -116,7 +116,15 @@ export async function listener(
   }
 
   const urlParts = url.parse(request.url!, true);
-  const filename = decodeURIComponent(urlParts.pathname!.substring(1));
+  let filename: string;
+  try {
+    filename = decodeURIComponent(urlParts.pathname!.substring(1));
+  } catch {
+    // Malformed percent-encoding (URIError)
+    response.writeHead(400);
+    response.end("400 Bad Request");
+    return;
+  }
 
   if (request.method === "PUT") {
     if (!urlParts.pathname) {
