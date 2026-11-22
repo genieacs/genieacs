@@ -515,7 +515,6 @@ async function applyPresets(sessionContext: SessionContext): Promise<void> {
 
   if (flt) {
     recordFault(sessionContext, flt);
-    session.clearProvisions(sessionContext);
     return applyPresets(sessionContext);
   }
 
@@ -576,7 +575,6 @@ async function applyPresets(sessionContext: SessionContext): Promise<void> {
     recordFault(sessionContext, fault);
     // No need to save retryNow
     for (const f of Object.values(sessionContext.faults)) delete f.retryNow;
-    session.clearProvisions(sessionContext);
     return sendAcsRequest(sessionContext);
   }
 
@@ -590,7 +588,6 @@ async function applyPresets(sessionContext: SessionContext): Promise<void> {
 
   if (fault) {
     recordFault(sessionContext, fault);
-    session.clearProvisions(sessionContext);
     return applyPresets(sessionContext);
   }
 
@@ -624,7 +621,6 @@ async function nextRpc(sessionContext: SessionContext): Promise<void> {
 
   if (fault) {
     recordFault(sessionContext, fault);
-    session.clearProvisions(sessionContext);
     return nextRpc(sessionContext);
   }
 
@@ -1232,7 +1228,6 @@ async function processRequest(
     );
     if (fault) {
       recordFault(sessionContext, fault);
-      session.clearProvisions(sessionContext);
     }
     return nextRpc(sessionContext);
   } else if (rpc.cpeFault) {
@@ -1247,7 +1242,6 @@ async function processRequest(
     const fault = await session.rpcFault(sessionContext, rpc.id, rpc.cpeFault);
     if (fault) {
       recordFault(sessionContext, fault);
-      session.clearProvisions(sessionContext);
     }
     return nextRpc(sessionContext);
   } else if (rpc.unknownMethod) {
@@ -1259,7 +1253,6 @@ async function processRequest(
         message: "Response name does not match request name",
       };
       recordFault(sessionContext, fault);
-      session.clearProvisions(sessionContext);
       return nextRpc(sessionContext);
     } else {
       return reportBadState(sessionContext);
