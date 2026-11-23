@@ -460,6 +460,12 @@ async function handler(
   } else if ((match = TASKS_REGEX.exec(url.pathname))) {
     const taskId = decodeURIComponent(match[1]);
     const action = match[2];
+    // Task IDs are ObjectIds, and new ObjectId() throws for anything else
+    if (!ObjectId.isValid(taskId)) {
+      response.writeHead(404);
+      response.end("Task not found");
+      return;
+    }
     if (!action || action === "/") {
       if (request.method === "DELETE") {
         const task = await collections.tasks.findOne(
