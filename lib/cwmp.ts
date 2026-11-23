@@ -577,8 +577,6 @@ async function applyPresets(sessionContext: SessionContext): Promise<void> {
     return sendAcsRequest(sessionContext);
   }
 
-  deviceData.timestamps.dirty = 0;
-  deviceData.attributes.dirty = 0;
   const {
     fault: fault,
     rpcId: id,
@@ -599,15 +597,8 @@ async function applyPresets(sessionContext: SessionContext): Promise<void> {
       }
     }
 
-    session.clearProvisions(sessionContext);
-
-    if (whiteList != null) return applyPresets(sessionContext);
-
-    if (
-      sessionContext.deviceData.timestamps.dirty > 1 ||
-      sessionContext.deviceData.attributes.dirty > 1
-    )
-      return applyPresets(sessionContext);
+    const changed = session.clearProvisions(sessionContext);
+    if (whiteList != null || changed) return applyPresets(sessionContext);
   }
 
   return sendAcsRequest(sessionContext, id, acsRequest);

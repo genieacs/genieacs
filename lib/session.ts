@@ -774,7 +774,8 @@ export function addProvisions(
   }
 }
 
-export function clearProvisions(sessionContext: SessionContext): void {
+// End the cycle; returns whether it changed the device data
+export function clearProvisions(sessionContext: SessionContext): boolean {
   // Multiply by two because every iteration is two
   // phases: read and update
   const MAX_ITERATIONS =
@@ -785,6 +786,7 @@ export function clearProvisions(sessionContext: SessionContext): void {
       (e) => configContextCallback(sessionContext, e),
     ) * 2;
 
+  let changed = false;
   // The only place revision 1 changes after the Inform
   if (deviceTooLarge(sessionContext.deviceData)) {
     logger.accessError({
@@ -794,8 +796,8 @@ export function clearProvisions(sessionContext: SessionContext): void {
     sessionContext.deviceData.timestamps.revert(1);
     sessionContext.deviceData.attributes.revert(1);
   } else {
-    sessionContext.deviceData.timestamps.collapse(1);
-    sessionContext.deviceData.attributes.collapse(1);
+    changed = sessionContext.deviceData.timestamps.collapse(1);
+    changed = sessionContext.deviceData.attributes.collapse(1) || changed;
   }
 
   if (sessionContext.iteration !== sessionContext.cycle * MAX_ITERATIONS) {
@@ -815,6 +817,7 @@ export function clearProvisions(sessionContext: SessionContext): void {
   // revision 2 up so that it can be undone
   sessionContext.revisions = [1];
   sessionContext.extensionsCache = {};
+  return changed;
 }
 
 async function runProvisions(

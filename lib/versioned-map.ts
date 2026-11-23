@@ -13,7 +13,6 @@ export default class VersionedMap<K, V> {
   declare private sizeOf?: (key: K, value: V) => number;
   // Sum of sizeOf() over each key's latest value
   declare public dataSize: number;
-  declare public dirty: number;
 
   public constructor(sizeOf?: (key: K, value: V) => number) {
     this._sizeDiff = [0];
@@ -21,7 +20,6 @@ export default class VersionedMap<K, V> {
     this.map = new Map();
     this.sizeOf = sizeOf;
     this.dataSize = 0;
-    this.dirty = 0;
   }
 
   private entrySize(key: K, value: V | symbol): number {
@@ -65,7 +63,6 @@ export default class VersionedMap<K, V> {
   public set(key: K, value: V, rev = this._revision): this | null {
     let revisions = this.map.get(key);
     if (!revisions) {
-      this.dirty |= 1 << rev;
       for (let i = 0; i < rev; ++i) this._sizeDiff[i] -= 1;
 
       revisions = [];
@@ -81,7 +78,6 @@ export default class VersionedMap<K, V> {
 
     const old = revisions[revisions.length - 1];
 
-    this.dirty |= 1 << rev;
     if (old === NONEXISTENT) ++this._sizeDiff[rev];
 
     for (let i = revisions.length; i < rev; ++i) revisions[i] = old;
@@ -102,7 +98,6 @@ export default class VersionedMap<K, V> {
     const old = revisions[revisions.length - 1];
     if (old === NONEXISTENT) return false;
 
-    this.dirty |= 1 << rev;
     --this._sizeDiff[rev];
 
     for (let i = revisions.length; i < rev; ++i) revisions[i] = old;
@@ -147,7 +142,6 @@ export default class VersionedMap<K, V> {
       let v: V | symbol = prev;
       if (del & (1 << i)) v = NONEXISTENT;
       else if (i in revisionsObj) v = revisionsObj[i];
-      if (v !== prev) this.dirty |= 1 << i;
       revisions[i] = v;
       prev = v;
     }
@@ -180,31 +174,31 @@ export default class VersionedMap<K, V> {
     }
   }
 
-  public collapse(revision: number): void {
-    if (this._sizeDiff.length <= revision) return;
+  // Fold later revisions into the given one; returns whether there were any
+  public collapse(revision: number): boolean {
+    if (this._sizeDiff.length <= revision) return false;
 
     this._sizeDiff[revision] = this._sizeDiff[this._sizeDiff.length - 1];
     this._sizeDiff.splice(revision + 1, this._sizeDiff.length);
 
-    const d = this.dirty >> revision;
-    this.dirty = this.dirty ^ (d << revision);
-    this.dirty |= +!!d << revision;
-
+    let folded = false;
     for (const [k, v] of this.map) {
       const l = v.length - 1;
       if (l <= revision) continue;
+      folded = true;
       const last = v[l];
       v.splice(revision, l - revision);
 
       if (last === NONEXISTENT && !v.some((vv) => vv !== NONEXISTENT))
         this.map.delete(k);
     }
+
+    return folded;
   }
 
   // Discard the revisions after the given one
   public revert(revision: number): void {
     this._sizeDiff.splice(revision + 1);
-    this.dirty &= (2 << revision) - 1;
 
     for (const [k, v] of this.map) {
       if (v.length <= revision + 1) continue;
