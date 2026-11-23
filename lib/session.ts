@@ -146,7 +146,7 @@ export function init(
     provisions: [],
     channels: {},
     virtualParameters: [],
-    revisions: [0],
+    revisions: [1],
     rpcCount: 0,
     iteration: 0,
     cycle: 0,
@@ -345,7 +345,7 @@ export async function transferComplete(
   fault: Fault | null;
 }> {
   const revision =
-    (sessionContext.revisions[sessionContext.revisions.length - 1] || 0) + 1;
+    sessionContext.revisions[sessionContext.revisions.length - 1] + 1;
   sessionContext.deviceData.timestamps.revision = revision;
   sessionContext.deviceData.attributes.revision = revision;
   const commandKey = rpcReq.commandKey;
@@ -586,7 +586,7 @@ export async function timeoutOperations(
   sessionContext: SessionContext,
 ): Promise<{ faults: Fault[]; operations: Operation[] }> {
   const revision =
-    (sessionContext.revisions[sessionContext.revisions.length - 1] || 0) + 1;
+    sessionContext.revisions[sessionContext.revisions.length - 1] + 1;
   sessionContext.deviceData.timestamps.revision = revision;
   sessionContext.deviceData.attributes.revision = revision;
   const faults = [];
@@ -744,10 +744,8 @@ export function clearProvisions(sessionContext: SessionContext): void {
       (e) => configContextCallback(sessionContext, e),
     ) * 2;
 
-  if (sessionContext.revisions[sessionContext.revisions.length - 1] > 0) {
-    sessionContext.deviceData.timestamps.collapse(1);
-    sessionContext.deviceData.attributes.collapse(1);
-  }
+  sessionContext.deviceData.timestamps.collapse(1);
+  sessionContext.deviceData.attributes.collapse(1);
 
   if (sessionContext.iteration !== sessionContext.cycle * MAX_ITERATIONS) {
     sessionContext.cycle += 1;
@@ -762,7 +760,9 @@ export function clearProvisions(sessionContext: SessionContext): void {
   sessionContext.channels = {};
   sessionContext.declarations = [];
   sessionContext.provisionsRet = [];
-  sessionContext.revisions = [0];
+  // Revision 1 holds the state before the next cycle, which writes from
+  // revision 2 up so that it can be undone
+  sessionContext.revisions = [1];
   sessionContext.extensionsCache = {};
 }
 
@@ -1212,11 +1212,11 @@ export async function rpcRequest(
     sessionContext.virtualParameters.length
   ) {
     const inception = sessionContext.declarations.length;
-    const revision = (sessionContext.revisions[inception] || 0) + 1;
+    const revision = sessionContext.revisions[inception] + 1;
     sessionContext.deviceData.timestamps.revision = revision;
     sessionContext.deviceData.attributes.revision = revision;
 
-    const startRev = sessionContext.revisions[inception - 1] || 0;
+    const startRev = sessionContext.revisions[inception - 1] ?? 1;
     const endRev = sessionContext.revisions[inception];
     const {
       fault,
@@ -1825,8 +1825,7 @@ export async function rpcRequest(
   if (!vparams) return { fault: null, rpcId: null, rpc: null };
 
   sessionContext.revisions.pop();
-  const rev =
-    sessionContext.revisions[sessionContext.revisions.length - 1] || 0;
+  const rev = sessionContext.revisions[sessionContext.revisions.length - 1];
   sessionContext.deviceData.timestamps.collapse(rev + 1);
   sessionContext.deviceData.attributes.collapse(rev + 1);
   sessionContext.deviceData.timestamps.revision = rev + 1;
@@ -2986,7 +2985,7 @@ export async function rpcResponse(
   const timestamp = sessionContext.timestamp + sessionContext.iteration;
 
   const revision =
-    (sessionContext.revisions[sessionContext.revisions.length - 1] || 0) + 1;
+    sessionContext.revisions[sessionContext.revisions.length - 1] + 1;
   sessionContext.deviceData.timestamps.revision = revision;
   sessionContext.deviceData.attributes.revision = revision;
 
@@ -3457,7 +3456,7 @@ export async function rpcFault(
   if (rpcReq && faultResponse.detail?.faultCode === "9005") {
     const timestamp = sessionContext.timestamp + sessionContext.iteration + 1;
     const revision =
-      (sessionContext.revisions[sessionContext.revisions.length - 1] || 0) + 1;
+      sessionContext.revisions[sessionContext.revisions.length - 1] + 1;
     sessionContext.deviceData.timestamps.revision = revision;
     sessionContext.deviceData.attributes.revision = revision;
 
