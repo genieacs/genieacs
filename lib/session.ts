@@ -702,13 +702,6 @@ export function addProvisions(
   sessionContext.declarations = [];
   sessionContext.provisionsRet = [];
 
-  if (sessionContext.revisions[sessionContext.revisions.length - 1] > 0) {
-    sessionContext.deviceData.timestamps.collapse(1);
-    sessionContext.deviceData.attributes.collapse(1);
-    sessionContext.revisions = [0];
-    sessionContext.extensionsCache = {};
-  }
-
   if (sessionContext.iteration !== sessionContext.cycle * MAX_ITERATIONS) {
     sessionContext.cycle += 1;
     sessionContext.rpcCount = 0;
@@ -1189,6 +1182,7 @@ function runDeclarations(
   );
 }
 
+// No RPC and no fault means the cycle has finished; callers then end it
 export async function rpcRequest(
   sessionContext: SessionContext,
   _declarations: Declaration[] | null,
@@ -1487,8 +1481,8 @@ export async function rpcRequest(
     return rpcRequest(sessionContext, null);
   }
 
-  const syncState = sessionContext.syncState;
-  if (!syncState) return { fault: null, rpcId: null, rpc: null };
+  // Set by the block above, which returns unless it already was
+  const syncState = sessionContext.syncState!;
 
   const inception = sessionContext.declarations.length - 1;
 
@@ -1826,6 +1820,10 @@ export async function rpcRequest(
   const ret = sessionContext.provisionsRet?.splice(inception)[0];
   if (!ret) return rpcRequest(sessionContext, null);
 
+  // None left means the cycle has finished
+  const vparams = sessionContext.virtualParameters.pop();
+  if (!vparams) return { fault: null, rpcId: null, rpc: null };
+
   sessionContext.revisions.pop();
   const rev =
     sessionContext.revisions[sessionContext.revisions.length - 1] || 0;
@@ -1838,9 +1836,6 @@ export async function rpcRequest(
     if (rev < Number(k.split(":", 1)[0]))
       delete sessionContext.extensionsCache[k];
   }
-
-  const vparams = sessionContext.virtualParameters.pop();
-  if (!vparams) return { fault: null, rpcId: null, rpc: null };
 
   const timestamp = sessionContext.timestamp + sessionContext.iteration;
   let toClear;

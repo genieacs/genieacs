@@ -211,7 +211,6 @@ async function writeResponse(
     });
     await endSession(sessionContext);
   } else if (close) {
-    session.clearProvisions(sessionContext);
     await endSession(sessionContext);
   } else {
     const now = Date.now();
@@ -599,6 +598,8 @@ async function applyPresets(sessionContext: SessionContext): Promise<void> {
         sessionContext.faultsTouched[channel] = true;
       }
     }
+
+    session.clearProvisions(sessionContext);
 
     if (whiteList != null) return applyPresets(sessionContext);
 
