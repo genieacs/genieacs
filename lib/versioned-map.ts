@@ -3,7 +3,7 @@ const UNDEFINED: undefined = undefined;
 
 interface Revisions<V> {
   [rev: number]: V;
-  delete?: number;
+  delete?: number[];
 }
 
 export default class VersionedMap<K, V> {
@@ -116,7 +116,7 @@ export default class VersionedMap<K, V> {
     let prev: V | symbol = NONEXISTENT;
     for (const [i, v] of revisions.entries()) {
       if (v === prev) continue;
-      if (v === NONEXISTENT) res.delete = (res.delete ?? 0) | (1 << i);
+      if (v === NONEXISTENT) (res.delete ??= []).push(i);
       else res[i] = v as V;
       prev = v;
     }
@@ -127,20 +127,18 @@ export default class VersionedMap<K, V> {
   }
 
   public setRevisions(key: K, revisionsObj: Revisions<V>): void {
-    const del = revisionsObj.delete || 0;
-    const mutations = Object.keys(revisionsObj).reduce(
-      (acc, cur) => (cur === "delete" ? acc : acc | (1 << +cur)),
-      del,
-    );
+    const del = revisionsObj.delete ?? [];
+    let last = Math.max(-1, ...del);
+    for (const k in revisionsObj) if (k !== "delete") last = Math.max(last, +k);
 
-    if (!mutations) return;
+    if (last < 0) return;
 
     const revisions = [];
 
     let prev: V | symbol = NONEXISTENT;
-    for (let i = 0; i < 32 && mutations >> i; ++i) {
+    for (let i = 0; i <= last; ++i) {
       let v: V | symbol = prev;
-      if (del & (1 << i)) v = NONEXISTENT;
+      if (del.includes(i)) v = NONEXISTENT;
       else if (i in revisionsObj) v = revisionsObj[i];
       revisions[i] = v;
       prev = v;
