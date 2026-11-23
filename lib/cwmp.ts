@@ -1119,6 +1119,30 @@ async function processRequest(
       }
     }
 
+    // The stored record plus the Inform is too large to save
+    if (session.deviceTooLarge(sessionContext.deviceData)) {
+      logger.accessError({
+        message: "Device data too large",
+        sessionContext: sessionContext,
+      });
+
+      const _body = "Device data too large";
+      sessionContext.httpResponse.setHeader(
+        "Content-Length",
+        Buffer.byteLength(_body),
+      );
+      sessionContext.httpResponse.writeHead(400, { Connection: "close" });
+      if (sessionContext.debug) {
+        debug.outgoingHttpResponse(
+          sessionContext.httpResponse,
+          sessionContext.deviceId,
+          _body,
+        );
+      }
+      sessionContext.httpResponse.end(_body);
+      return;
+    }
+
     sessionContext.extendLock =
       sessionContext.timestamp + LOCK_REFRESH_INTERVAL;
     const lockToken = await lock.acquireLock(

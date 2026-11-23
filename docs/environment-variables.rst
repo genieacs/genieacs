@@ -101,6 +101,12 @@ CWMP_MAX_BODY_SIZE
 
   Default: ``4194304``
 
+CWMP_MAX_DEVICE_SIZE
+  Maximum size of a device's data in bytes. Changes that would exceed it are
+  discarded.
+
+  Default: ``2097152``
+
 NBI_WORKER_PROCESSES
   The number of worker processes to spawn for genieacs-nbi. A value of 0 means
   as many as there are CPU cores available.

@@ -41,11 +41,14 @@ import {
 } from "./types.ts";
 import { getRequestOrigin } from "./forwarded.ts";
 import * as logger from "./logger.ts";
+import * as config from "./config.ts";
 import { encodeTag } from "./util.ts";
 import Expression, { Value } from "./common/expression.ts";
 
 // Leaves a segment for derived paths (e.g. "Obj.*", "Param:writable")
 const MAX_PARAM_LENGTH = Path.MAX_LENGTH - 1;
+
+const MAX_DEVICE_SIZE = Number(config.get("CWMP_MAX_DEVICE_SIZE"));
 
 const VALID_PARAM_TYPES = new Set([
   "xsd:int",
@@ -78,11 +81,35 @@ function isReservedPath(path: Path): boolean {
   );
 }
 
+// Paths are ASCII; every path has a timestamp, so only timestamps count it
+function timestampSize(path: Path): number {
+  return path.toString().length + 8;
+}
+
+function valueSize(v: unknown): number {
+  if (typeof v === "string") return Buffer.byteLength(v);
+  if (Array.isArray(v)) return v.reduce((s, e) => s + valueSize(e), 0);
+  return 8;
+}
+
+function attributesSize(path: Path, attributes: Attributes): number {
+  let size = 0;
+  for (const a of Object.values(attributes)) size += 8 + valueSize(a[1]);
+  return size;
+}
+
+export function deviceTooLarge(deviceData: DeviceData): boolean {
+  return (
+    deviceData.timestamps.dataSize + deviceData.attributes.dataSize >
+    MAX_DEVICE_SIZE
+  );
+}
+
 function initDeviceData(): DeviceData {
   return {
     paths: new PathSet(),
-    timestamps: new VersionedMap(),
-    attributes: new VersionedMap(),
+    timestamps: new VersionedMap(timestampSize),
+    attributes: new VersionedMap(attributesSize),
     trackers: new Map(),
     changes: new Set(),
   };
@@ -410,10 +437,20 @@ export async function transferComplete(
       device.clear(sessionContext.deviceData, c[0], c[1], c[2], c[3]);
   }
 
+  // Fold it in now, so a later oversized change can't discard it too
+  const tooLarge = deviceTooLarge(sessionContext.deviceData);
+  clearProvisions(sessionContext);
+
   return {
     acsResponse: { name: "TransferCompleteResponse" },
     operation: operation,
-    fault: null,
+    fault: tooLarge
+      ? {
+          code: "device_too_large",
+          message: "Device data would exceed CWMP_MAX_DEVICE_SIZE",
+          timestamp: sessionContext.timestamp,
+        }
+      : null,
   };
 }
 
@@ -628,8 +665,12 @@ export async function timeoutOperations(
           completeTime: 0,
         };
 
-        // Call transferComplete code and ignore the response
-        await transferComplete(sessionContext, r);
+        // Call transferComplete code and keep only its fault
+        const { fault } = await transferComplete(sessionContext, r);
+        if (fault) {
+          faults.push(fault);
+          operations.push(operation);
+        }
         continue;
       }
 
@@ -744,8 +785,18 @@ export function clearProvisions(sessionContext: SessionContext): void {
       (e) => configContextCallback(sessionContext, e),
     ) * 2;
 
-  sessionContext.deviceData.timestamps.collapse(1);
-  sessionContext.deviceData.attributes.collapse(1);
+  // The only place revision 1 changes after the Inform
+  if (deviceTooLarge(sessionContext.deviceData)) {
+    logger.accessError({
+      sessionContext: sessionContext,
+      message: "Device data too large, changes discarded",
+    });
+    sessionContext.deviceData.timestamps.revert(1);
+    sessionContext.deviceData.attributes.revert(1);
+  } else {
+    sessionContext.deviceData.timestamps.collapse(1);
+    sessionContext.deviceData.attributes.collapse(1);
+  }
 
   if (sessionContext.iteration !== sessionContext.cycle * MAX_ITERATIONS) {
     sessionContext.cycle += 1;
@@ -1191,6 +1242,22 @@ export async function rpcRequest(
   rpcId: string | null;
   rpc: AcsRequest | null;
 }> {
+  // Fault the cycle that went over; recordFault needs its channels to blame
+  if (
+    deviceTooLarge(sessionContext.deviceData) &&
+    Object.keys(sessionContext.channels).length
+  ) {
+    return {
+      fault: {
+        code: "device_too_large",
+        message: "Device data would exceed CWMP_MAX_DEVICE_SIZE",
+        timestamp: sessionContext.timestamp,
+      },
+      rpcId: null,
+      rpc: null,
+    };
+  }
+
   if (sessionContext.rpcRequest != null) {
     return {
       fault: null,

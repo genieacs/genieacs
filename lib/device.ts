@@ -242,13 +242,12 @@ export function clear(
           const cur = currentAttributes[n];
           if (cur && attributes[n]! > cur[0]) {
             changeFlags |= CHANGE_FLAGS[n];
-            if (!newAttrs) {
-              newAttrs = Object.assign({}, currentAttributes);
-              deviceData.attributes.set(p, newAttrs);
-            }
+            if (!newAttrs) newAttrs = Object.assign({}, currentAttributes);
             delete newAttrs[n];
           }
         }
+        // Store it complete: VersionedMap sizes values as they're set
+        if (newAttrs) deviceData.attributes.set(p, newAttrs);
       }
     }
   }

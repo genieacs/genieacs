@@ -41,6 +41,7 @@ const options: Record<
   CWMP_LOG_FILE: { type: "path", default: "" },
   CWMP_ACCESS_LOG_FILE: { type: "path", default: "" },
   CWMP_MAX_BODY_SIZE: { type: "int", default: 4194304 },
+  CWMP_MAX_DEVICE_SIZE: { type: "int", default: 2097152 },
 
   NBI_WORKER_PROCESSES: { type: "int", default: 0 },
   NBI_PORT: { type: "int", default: 7557 },

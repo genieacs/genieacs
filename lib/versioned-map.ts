@@ -10,13 +10,23 @@ export default class VersionedMap<K, V> {
   declare private _sizeDiff: number[];
   declare private _revision: number;
   declare private map: Map<K, (V | symbol)[]>;
+  declare private sizeOf?: (key: K, value: V) => number;
+  // Sum of sizeOf() over each key's latest value
+  declare public dataSize: number;
   declare public dirty: number;
 
-  public constructor() {
+  public constructor(sizeOf?: (key: K, value: V) => number) {
     this._sizeDiff = [0];
     this._revision = 0;
     this.map = new Map();
+    this.sizeOf = sizeOf;
+    this.dataSize = 0;
     this.dirty = 0;
+  }
+
+  private entrySize(key: K, value: V | symbol): number {
+    if (!this.sizeOf || value === NONEXISTENT) return 0;
+    return this.sizeOf(key, value as V);
   }
 
   public get size(): number {
@@ -62,6 +72,7 @@ export default class VersionedMap<K, V> {
       for (let i = 0; i < rev; ++i) revisions[i] = NONEXISTENT;
       revisions[rev] = value;
       this.map.set(key, revisions);
+      this.dataSize += this.entrySize(key, value);
       return this;
     }
 
@@ -75,6 +86,7 @@ export default class VersionedMap<K, V> {
 
     for (let i = revisions.length; i < rev; ++i) revisions[i] = old;
     revisions[rev] = value;
+    this.dataSize += this.entrySize(key, value) - this.entrySize(key, old);
 
     return this;
   }
@@ -95,6 +107,7 @@ export default class VersionedMap<K, V> {
 
     for (let i = revisions.length; i < rev; ++i) revisions[i] = old;
     revisions[rev] = NONEXISTENT;
+    this.dataSize -= this.entrySize(key, old);
 
     return true;
   }
@@ -139,6 +152,9 @@ export default class VersionedMap<K, V> {
       prev = v;
     }
 
+    const old = this.map.get(key);
+    if (old) this.dataSize -= this.entrySize(key, old[old.length - 1]);
+    this.dataSize += this.entrySize(key, prev);
     this.map.set(key, revisions);
   }
 
@@ -182,6 +198,20 @@ export default class VersionedMap<K, V> {
 
       if (last === NONEXISTENT && !v.some((vv) => vv !== NONEXISTENT))
         this.map.delete(k);
+    }
+  }
+
+  // Discard the revisions after the given one
+  public revert(revision: number): void {
+    this._sizeDiff.splice(revision + 1);
+    this.dirty &= (2 << revision) - 1;
+
+    for (const [k, v] of this.map) {
+      if (v.length <= revision + 1) continue;
+      this.dataSize +=
+        this.entrySize(k, v[revision]) - this.entrySize(k, v[v.length - 1]);
+      v.splice(revision + 1);
+      if (!v.some((vv) => vv !== NONEXISTENT)) this.map.delete(k);
     }
   }
 
