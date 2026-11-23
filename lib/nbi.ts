@@ -80,10 +80,20 @@ export async function listener(
   response.setHeader("GenieACS-Version", VERSION);
 
   const origin = getRequestOrigin(request);
-  const url = new URL(
-    request.url!,
-    (origin.encrypted ? "https://" : "http://") + origin.host,
-  );
+  let url: URL;
+  try {
+    url = new URL(
+      request.url!,
+      (origin.encrypted ? "https://" : "http://") + origin.host,
+    );
+    // Routes decode parts of the path, so check that the whole of it decodes
+    decodeURIComponent(url.pathname);
+  } catch {
+    // Invalid Host or request target (TypeError), malformed escape (URIError)
+    response.writeHead(400);
+    response.end("400 Bad Request");
+    return;
+  }
 
   const body = await getBody(request).catch((): null => null);
   // Ignore incomplete requests
