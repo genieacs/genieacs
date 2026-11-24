@@ -107,13 +107,7 @@ async function authenticate(
 
   const res = await authExpression.evaluateAsync(
     async (e: Expression): Promise<Expression> => {
-      e = session.configContextCallback(sessionContext, e);
-      if (e instanceof Expression.Parameter)
-        return new Expression.Literal(null);
-
       if (e instanceof Expression.FunctionCall) {
-        if (e.name === "NOW")
-          return new Expression.Literal(sessionContext.timestamp);
         if (e.name === "EXT") {
           if (!e.args.every((a) => a instanceof Expression.Literal))
             return new Expression.Literal(null);
@@ -159,7 +153,7 @@ async function authenticate(
           return new Expression.Literal(false);
         }
       }
-      return e;
+      return session.configContextCallback(sessionContext, e);
     },
   );
 
