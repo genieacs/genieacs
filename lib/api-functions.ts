@@ -250,13 +250,14 @@ export async function awaitSessionEnd(
   return awaitSessionEnd(deviceId, timeout);
 }
 
-function sanitizeTask(task: any): void {
-  task.timestamp = new Date(task.timestamp || Date.now());
-  if (task.expiry) {
-    if (task.expiry instanceof Date || isNaN(task.expiry))
-      task.expiry = new Date(task.expiry);
-    else task.expiry = new Date(task.timestamp.getTime() + +task.expiry * 1000);
-  }
+// Throws for a task that can't be queued
+export function validateTask(task: any): void {
+  if (typeof task !== "object" || !task)
+    throw new Error("Task must be an object");
+
+  // Used in a query, so an object could be an operator
+  if (task.uniqueKey && typeof task.uniqueKey !== "string")
+    throw new Error("Invalid 'uniqueKey' property");
 
   const validParamValue = (p: unknown[]): boolean => {
     if (
@@ -331,11 +332,13 @@ function sanitizeTask(task: any): void {
     case "provisions":
       if (
         !Array.isArray(task.provisions) ||
-        !task.provisions.every((arr: unknown[]) =>
-          arr.every(
-            (s: unknown) =>
-              s == null || ["boolean", "number", "string"].includes(typeof s),
-          ),
+        !task.provisions.every(
+          (arr: unknown) =>
+            Array.isArray(arr) &&
+            arr.every(
+              (s: unknown) =>
+                s == null || ["boolean", "number", "string"].includes(typeof s),
+            ),
         )
       )
         throw new Error("Invalid 'provisions' property");
@@ -358,8 +361,16 @@ function sanitizeTask(task: any): void {
     default:
       throw new Error("Invalid task name");
   }
+}
 
-  return task;
+function sanitizeTask(task: any): void {
+  validateTask(task);
+  task.timestamp = new Date(task.timestamp || Date.now());
+  if (task.expiry) {
+    if (task.expiry instanceof Date || isNaN(task.expiry))
+      task.expiry = new Date(task.expiry);
+    else task.expiry = new Date(task.timestamp.getTime() + +task.expiry * 1000);
+  }
 }
 
 export async function insertTasks(tasks: any[]): Promise<Task[]> {

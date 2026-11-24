@@ -304,6 +304,7 @@ async function handler(
         try {
           task = JSON.parse(body.toString());
           task.device = deviceId;
+          apiFunctions.validateTask(task);
         } catch (err) {
           if (!(err instanceof Error)) throw err;
           response.writeHead(400);
