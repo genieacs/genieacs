@@ -1624,7 +1624,7 @@ async function listenerAsync(
   _sessionContext.operations = operations;
   _sessionContext.faults = faults;
   for (const [k, v] of Object.entries(_sessionContext.faults)) {
-    if (v.expiry != null && v.expiry >= _sessionContext.timestamp) {
+    if (v.expiry != null && v.expiry <= _sessionContext.timestamp) {
       // Delete expired faults
       delete _sessionContext.faults[k];
       _sessionContext.faultsTouched[k] = true;
