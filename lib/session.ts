@@ -2221,10 +2221,15 @@ function generateSetRpcRequest(
     if (attrs && canWrite(attrs)) {
       for (const instance of instances.values()) {
         instances.delete(instance);
-        const keyLength = Math.max(
-          0,
-          ...Object.keys(instance).map((k) => Path.parse(k).length),
-        );
+        const instanceValues: Record<string, string> = {};
+        let keyLength = 0;
+        for (const [k, v] of Object.entries(instance)) {
+          const p = Path.parse(k);
+          // Keys go to the CPE as parameter names after AddObject
+          if (p.alias || p.wildcard || p.attrLength) continue;
+          instanceValues[k] = v;
+          keyLength = Math.max(keyLength, p.length);
+        }
         // The new instance or its keys would be too long to store
         if (param.length + 1 + keyLength > MAX_PARAM_LENGTH) {
           logger.accessWarn({
@@ -2237,7 +2242,7 @@ function generateSetRpcRequest(
         return {
           name: "AddObject",
           objectName: param.toString() + ".",
-          instanceValues: instance,
+          instanceValues: instanceValues,
           next: "getInstanceKeys",
         };
       }
