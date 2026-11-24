@@ -1,6 +1,7 @@
 import Expression, { Value } from "../common/expression.ts";
 import Path from "../common/path.ts";
 import { encodeTag } from "../util.ts";
+import { Preset } from "./types.ts";
 
 // Optimize projection by removing overlaps
 // This can modify the object
@@ -183,4 +184,99 @@ export function convertOldPrecondition(q: Record<string, unknown>): Expression {
   if (!Object.keys(q).length) return new Expression.Literal(true);
 
   return recursive(q);
+}
+
+// Either an expression or the old JSON query format
+export function parsePrecondition(precondition: string): Expression {
+  try {
+    return Expression.parse(precondition);
+  } catch {
+    return convertOldPrecondition(JSON.parse(precondition));
+  }
+}
+
+// Value types of each configuration type's properties besides type
+const CONFIGURATION_PROPERTIES: Record<string, Record<string, string[]>> = {
+  age: { name: ["string"], age: ["number"] },
+  value: { name: ["string"], value: ["boolean", "number", "string"] },
+  add_tag: { tag: ["string"] },
+  delete_tag: { tag: ["string"] },
+  provision: { name: ["string"], args: ["object"] },
+  add_object: { name: ["string"], object: ["string"] },
+  delete_object: { name: ["string"], object: ["string"] },
+};
+
+const CONFIGURATION_TYPES = new Set<unknown>(
+  Object.keys(CONFIGURATION_PROPERTIES),
+);
+
+// Value type of each preset property
+const PRESET_PROPERTIES: Record<string, string> = {
+  _id: "string",
+  weight: "number",
+  channel: "string",
+  events: "object",
+  configurations: "object",
+  schedule: "string",
+  precondition: "string",
+};
+
+// Throws for an invalid preset, including one with properties it doesn't use
+export function validatePreset(preset: Preset): void {
+  if (typeof preset !== "object" || !preset)
+    throw new Error("Preset must be an object");
+
+  for (const [k, v] of Object.entries(preset)) {
+    if (
+      !Object.hasOwn(PRESET_PROPERTIES, k) ||
+      (v != null && typeof v !== PRESET_PROPERTIES[k])
+    )
+      throw new Error(`Invalid '${k}' property`);
+  }
+
+  if (preset.precondition) {
+    try {
+      parsePrecondition(preset.precondition);
+    } catch {
+      // Neither format can parse or convert it
+      throw new Error("Invalid precondition");
+    }
+  }
+
+  // Mongo can't store a key with a NUL byte or, before 5.0, a leading "$"
+  if (
+    Array.isArray(preset.events) ||
+    Object.entries(preset.events ?? {}).some(
+      ([k, v]) => k.includes("\0") || k[0] === "$" || typeof v !== "boolean",
+    )
+  )
+    throw new Error("Invalid events");
+
+  if (!Array.isArray(preset.configurations))
+    throw new Error("Invalid configurations");
+
+  for (const c of preset.configurations) {
+    if (!CONFIGURATION_TYPES.has(c?.type))
+      throw new Error("Invalid configuration type");
+
+    const types = CONFIGURATION_PROPERTIES[c.type];
+    for (const [k, v] of Object.entries(c)) {
+      if (
+        k !== "type" &&
+        (!Object.hasOwn(types, k) ||
+          (v != null && !types[k].includes(typeof v)))
+      )
+        throw new Error(`Invalid configuration property '${k}'`);
+    }
+
+    if (c.type !== "provision" || !c.args) continue;
+    if (!Array.isArray(c.args)) throw new Error("Invalid provision arguments");
+    for (const a of c.args) {
+      try {
+        Expression.parse(a);
+      } catch {
+        throw new Error("Invalid provision arguments");
+      }
+    }
+  }
 }

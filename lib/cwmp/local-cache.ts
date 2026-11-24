@@ -1,7 +1,7 @@
 import * as vm from "node:vm";
 import * as crypto from "node:crypto";
 import { collections } from "../db/db.ts";
-import { convertOldPrecondition } from "../db/util.ts";
+import { parsePrecondition, validatePreset } from "../db/util.ts";
 import * as logger from "../logger.ts";
 import * as scheduling from "../scheduling.ts";
 import Expression, { Value } from "../common/expression.ts";
@@ -67,6 +67,18 @@ async function fetchPresets(): Promise<[string, Preset[]]> {
 
   const presets = [] as Preset[];
   for (const preset of res) {
+    try {
+      validatePreset(preset);
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      logger.warn({
+        message: "Invalid preset",
+        preset: preset["_id"],
+        error: err.message,
+      });
+      continue;
+    }
+
     let schedule: { md5: string; duration: number; schedule: any } | undefined =
       undefined;
     if (preset["schedule"]) {
@@ -93,13 +105,7 @@ async function fetchPresets(): Promise<[string, Preset[]]> {
     const events = preset["events"] || {};
     let precondition: Expression = new Expression.Literal(true);
     if (preset["precondition"]) {
-      try {
-        precondition = Expression.parse(preset["precondition"]);
-      } catch {
-        precondition = convertOldPrecondition(
-          JSON.parse(preset["precondition"]),
-        );
-      }
+      precondition = parsePrecondition(preset["precondition"]);
 
       // Simplify expression
       precondition = precondition.evaluate((e) => e);

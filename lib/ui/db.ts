@@ -5,7 +5,11 @@ import { encodeTag, escapeRegExp } from "../util.ts";
 import { Fault, SessionFault, Task } from "../types.ts";
 import { collections, filesBucket, uploadsBucket } from "../db/db.ts";
 import { validateViewScript } from "../bundle-views.ts";
-import { convertOldPrecondition, optimizeProjection } from "../db/util.ts";
+import {
+  convertOldPrecondition,
+  optimizeProjection,
+  validatePreset,
+} from "../db/util.ts";
 import * as MongoTypes from "../db/types.ts";
 import Expression, { parseList, Value } from "../common/expression.ts";
 import { toMongoQuery } from "../db/synth.ts";
@@ -388,6 +392,7 @@ export async function putPreset(
   object: Record<string, unknown>,
 ): Promise<void> {
   const p = preProcessPreset(object);
+  validatePreset(p);
   await collections.presets.replaceOne({ _id: id }, p, { upsert: true });
 }
 

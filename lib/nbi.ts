@@ -8,7 +8,7 @@ import {
 } from "mongodb";
 import { getRevision, getConfig } from "./ui/local-cache.ts";
 import { filesBucket, collections } from "./db/db.ts";
-import { optimizeProjection } from "./db/util.ts";
+import { optimizeProjection, validatePreset } from "./db/util.ts";
 import * as query from "./query.ts";
 import * as apiFunctions from "./api-functions.ts";
 import * as cache from "./cache.ts";
@@ -121,6 +121,7 @@ async function handler(
       let preset;
       try {
         preset = JSON.parse(body.toString());
+        validatePreset(preset);
       } catch (err) {
         if (!(err instanceof Error)) throw err;
         response.writeHead(400);
