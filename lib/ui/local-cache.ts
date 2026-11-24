@@ -3,6 +3,7 @@ import { collections } from "../db/db.ts";
 import Expression, { Value } from "../common/expression.ts";
 import { Users, Permissions, Config, UiConfig, Views } from "../types.ts";
 import { LocalCache } from "../local-cache.ts";
+import * as logger from "../logger.ts";
 import { bundleViews } from "../bundle-views.ts";
 
 interface Snapshot {
@@ -73,9 +74,19 @@ async function fetchConfig(): Promise<[string, Config, UiConfig]> {
       ui[c._id.slice(3)] = c.value;
       continue;
     }
-    // Evaluate expressions to simplify them
-    const val = Expression.parse(c.value).evaluate((e) => e);
-    _config[c._id] = val;
+    try {
+      // Evaluate expressions to simplify them
+      _config[c._id] = Expression.parse(c.value).evaluate((e) => e);
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      logger.warn({
+        message: "Invalid config value",
+        config: c._id,
+        error: err.message,
+      });
+      // Null rather than unset, as in the CWMP cache
+      _config[c._id] = new Expression.Literal(null);
+    }
   }
 
   return [h, _config, ui];

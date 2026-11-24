@@ -280,8 +280,19 @@ async function fetchConfig(): Promise<[string, Config]> {
   const _config: Config = {};
 
   for (const c of conf) {
-    // Evaluate expressions to simplify them
-    _config[c._id] = Expression.parse(c.value).evaluate((e) => e);
+    try {
+      // Evaluate expressions to simplify them
+      _config[c._id] = Expression.parse(c.value).evaluate((e) => e);
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      logger.warn({
+        message: "Invalid config value",
+        config: c._id,
+        error: err.message,
+      });
+      // Null rather than unset, as an unset cwmp.auth would allow any client
+      _config[c._id] = new Expression.Literal(null);
+    }
   }
 
   return [h, _config];

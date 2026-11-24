@@ -460,6 +460,8 @@ export async function putConfig(
   id: string,
   object: WithoutId<MongoTypes.Config>,
 ): Promise<void> {
+  // The CWMP and UI caches parse every value
+  Expression.parse(object.value);
   await collections.config.replaceOne({ _id: id }, object, { upsert: true });
 }
 

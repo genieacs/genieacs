@@ -488,6 +488,7 @@ export async function putResource(
     await putVirtualParameter(id, data);
     await cache.del("cwmp-local-cache-hash");
   } else if (resource === "config") {
+    if (typeof data.value !== "string") throw new Error("Invalid config value");
     await putConfig(id, data);
     await Promise.all([
       cache.del("ui-local-cache-hash"),
