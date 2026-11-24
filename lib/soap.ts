@@ -50,7 +50,7 @@ const SERVER_NAME = `GenieACS/${VERSION}`;
 const MAX_PARAM_LENGTH = Path.MAX_LENGTH - 1;
 
 // Seconds; bounds how long an abandoned session holds its lock and memory
-const MAX_SESSION_TIMEOUT = 300;
+export const MAX_SESSION_TIMEOUT = 300;
 
 const NAMESPACES = {
   "1.0": {

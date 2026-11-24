@@ -1082,12 +1082,15 @@ async function processRequest(
     );
 
     if (!sessionContext.timeout) {
-      sessionContext.timeout = +localCache.getConfig(
+      const timeout = localCache.getConfig(
         sessionContext.cacheSnapshot,
         "cwmp.sessionTimeout",
         30,
         (e) => session.configContextCallback(sessionContext, e),
       );
+      // Bounded like the SessionTimeout header; anything else uses the default
+      sessionContext.timeout =
+        timeout > 0 ? Math.min(timeout, soap.MAX_SESSION_TIMEOUT) : 30;
     }
 
     sessionContext.httpRequest.socket.setTimeout(sessionContext.timeout * 1000);
