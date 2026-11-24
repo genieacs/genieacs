@@ -269,11 +269,12 @@ function preProcessPreset(data: Record<string, unknown>): MongoTypes.Preset {
   const configuration = {
     type: "provision",
     name: preset.provision,
-    args: null as Expression[] | null,
+    args: null as string[] | null,
   };
 
+  // Stored as strings, which the CWMP cache parses
   if (preset.provisionArgs)
-    configuration.args = parseList(preset.provisionArgs as string);
+    configuration.args = parseList(preset.provisionArgs as string).map(String);
 
   delete preset.provision;
   delete preset.provisionArgs;
