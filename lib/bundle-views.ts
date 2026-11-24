@@ -6,6 +6,7 @@ import detectGlobals from "acorn-globals";
 import { APP_JS } from "../build/assets.ts";
 import { mapPosition } from "./source-map.ts";
 import { Views } from "./types.ts";
+import * as logger from "./logger.ts";
 
 // The allowlist is imported under this alias and each body destructures its free
 // identifiers from it. A body referencing it is rejected (collision guard below).
@@ -173,8 +174,14 @@ export async function validateViewScript(
 
 export async function bundleViews(views: Views): Promise<string> {
   const entries: string[] = [];
-  for (const [id, v] of Object.entries(views))
-    entries.push(await compileView(id, v.script));
+  for (const [id, v] of Object.entries(views)) {
+    try {
+      entries.push(await compileView(id, v.script));
+    } catch (err) {
+      if (!(err instanceof ViewScriptError)) throw err;
+      logger.warn({ message: "Invalid view", view: id, error: err.message });
+    }
+  }
 
   let module = `import { viewGlobals as ${RESERVED_ALIAS} } from "./${APP_JS}";
 export default {

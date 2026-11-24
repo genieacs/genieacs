@@ -482,9 +482,11 @@ export async function putResource(
     await putPreset(id, data);
     await cache.del("cwmp-local-cache-hash");
   } else if (resource === "provisions") {
+    if (typeof data.script !== "string") throw new Error("Invalid script");
     await putProvision(id, data);
     await cache.del("cwmp-local-cache-hash");
   } else if (resource === "virtualParameters") {
+    if (typeof data.script !== "string") throw new Error("Invalid script");
     await putVirtualParameter(id, data);
     await cache.del("cwmp-local-cache-hash");
   } else if (resource === "config") {
@@ -503,6 +505,7 @@ export async function putResource(
     await putUser(id, data);
     await cache.del("ui-local-cache-hash");
   } else if (resource === "views") {
+    if (typeof data.script !== "string") throw new Error("Invalid script");
     await putView(id, data);
     await cache.del("ui-local-cache-hash");
   } else {

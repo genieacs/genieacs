@@ -97,10 +97,19 @@ async function fetchViews(): Promise<[string, Views]> {
   const h = crypto.createHash("md5").update(JSON.stringify(res)).digest("hex");
   const views: Views = {};
   for (const r of res) {
-    views[r["_id"]] = {
-      md5: crypto.createHash("md5").update(r["script"]).digest("hex"),
-      script: r.script,
-    };
+    try {
+      views[r["_id"]] = {
+        md5: crypto.createHash("md5").update(r["script"]).digest("hex"),
+        script: r.script,
+      };
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      logger.warn({
+        message: "Invalid view",
+        view: r["_id"],
+        error: err.message,
+      });
+    }
   }
   return [h, views];
 }

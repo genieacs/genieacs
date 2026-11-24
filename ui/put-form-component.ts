@@ -147,8 +147,10 @@ function createField(
   }
 
   if (attr.type === "code") {
+    // Submit the empty script shown, even if never edited
+    current.object[attr.id] ??= "";
     return codeEditor({
-      value: (current.object[attr.id] as string) || "",
+      value: current.object[attr.id] as string,
       mode: attr.mode || "javascript",
       focus: focus,
       onChange: (value: string) => {

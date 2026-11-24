@@ -227,13 +227,22 @@ async function fetchProvisions(): Promise<[string, Provisions]> {
 
   const provisions: Provisions = {};
   for (const r of res) {
-    provisions[r._id] = {
-      md5: crypto.createHash("md5").update(r.script).digest("hex"),
-      script: new vm.Script(`"use strict";(function(){\n${r.script}\n})();`, {
-        filename: r._id,
-        lineOffset: -1,
-      }),
-    };
+    try {
+      provisions[r._id] = {
+        md5: crypto.createHash("md5").update(r.script).digest("hex"),
+        script: new vm.Script(`"use strict";(function(){\n${r.script}\n})();`, {
+          filename: r._id,
+          lineOffset: -1,
+        }),
+      };
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      logger.warn({
+        message: "Invalid provision",
+        provision: r._id,
+        error: err.message,
+      });
+    }
   }
 
   return [h, provisions];
@@ -246,13 +255,22 @@ async function fetchVirtualParameters(): Promise<[string, VirtualParameters]> {
 
   const virtualParameters: VirtualParameters = {};
   for (const r of res) {
-    virtualParameters[r._id] = {
-      md5: crypto.createHash("md5").update(r.script).digest("hex"),
-      script: new vm.Script(`"use strict";(function(){\n${r.script}\n})();`, {
-        filename: r._id,
-        lineOffset: -1,
-      }),
-    };
+    try {
+      virtualParameters[r._id] = {
+        md5: crypto.createHash("md5").update(r.script).digest("hex"),
+        script: new vm.Script(`"use strict";(function(){\n${r.script}\n})();`, {
+          filename: r._id,
+          lineOffset: -1,
+        }),
+      };
+    } catch (err) {
+      if (!(err instanceof Error)) throw err;
+      logger.warn({
+        message: "Invalid virtual parameter",
+        virtualParameter: r._id,
+        error: err.message,
+      });
+    }
   }
 
   return [h, virtualParameters];

@@ -404,7 +404,6 @@ export async function putProvision(
   id: string,
   object: { script: string },
 ): Promise<void> {
-  if (!object.script) object.script = "";
   try {
     new Script(`"use strict";(function(){\n${object.script}\n})();`, {
       filename: id,
@@ -432,7 +431,6 @@ export async function putVirtualParameter(
   id: string,
   object: { script: string },
 ): Promise<void> {
-  if (!object.script) object.script = "";
   try {
     new Script(`"use strict";(function(){\n${object.script}\n})();`, {
       filename: id,
@@ -572,7 +570,6 @@ export async function putView(
   id: string,
   object: { script: string },
 ): Promise<void> {
-  if (!object.script) object.script = "";
   const err = await validateViewScript(id, object.script);
   if (err) throw new Error(err);
   await collections.views.replaceOne({ _id: id }, object, {
