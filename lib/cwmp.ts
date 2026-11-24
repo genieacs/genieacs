@@ -153,7 +153,14 @@ async function authenticate(
           return new Expression.Literal(false);
         }
       }
-      return session.configContextCallback(sessionContext, e);
+      // Use stored values, not the Inform's, except for the DeviceID it claims
+      const revision =
+        sessionContext.state === 0 &&
+        e instanceof Expression.Parameter &&
+        e.path.segments[0] !== "DeviceID"
+          ? 0
+          : 1;
+      return session.configContextCallback(sessionContext, e, revision);
     },
   );
 

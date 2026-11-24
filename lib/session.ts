@@ -212,6 +212,7 @@ function generateRpcId(sessionContext: SessionContext): string {
 export function configContextCallback(
   sessionContext: SessionContext,
   exp: Expression,
+  revision = 1,
 ): Expression.Literal {
   if (exp instanceof Expression.Literal) return exp;
   else if (exp instanceof Expression.FunctionCall) {
@@ -226,7 +227,7 @@ export function configContextCallback(
     const paths = deviceData.paths;
     const path = paths.get(exp.path.toString());
     if (path) {
-      const attrs = deviceData.attributes.get(path, 1);
+      const attrs = deviceData.attributes.get(path, revision);
       if (attrs?.value?.[1]) return new Expression.Literal(attrs.value[1][0]);
     }
   }
