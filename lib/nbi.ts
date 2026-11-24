@@ -398,8 +398,13 @@ async function handler(
           if (e.name === "REMOTE_ADDRESS") {
             for (const root of ["InternetGatewayDevice", "Device"]) {
               const p = device[`${root}.ManagementServer.ConnectionRequestURL`];
-              if (p != null)
+              if (p == null) continue;
+              try {
                 return new Expression.Literal(new URL(p as string).hostname);
+              } catch {
+                // Invalid URL (TypeError); connectionRequest() rejects it too
+                break;
+              }
             }
           }
         }

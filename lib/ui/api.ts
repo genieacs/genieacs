@@ -720,7 +720,13 @@ router.post("/devices/:id/tasks", async (ctx) => {
         if (exp.name === "REMOTE_ADDRESS") {
           for (const root of ["InternetGatewayDevice", "Device"]) {
             const p = device[`${root}.ManagementServer.ConnectionRequestURL`];
-            if (p != null) return new Expression.Literal(new URL(p).hostname);
+            if (p == null) continue;
+            try {
+              return new Expression.Literal(new URL(p).hostname);
+            } catch {
+              // Invalid URL (TypeError); connectionRequest() rejects it too
+              break;
+            }
           }
         }
       }
