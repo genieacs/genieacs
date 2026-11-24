@@ -362,9 +362,13 @@ function SetParameterValues(methodRequest: SetParameterValues): string {
   const params = methodRequest.parameterList.map((p) => {
     let val = p[1];
     if (p[2] === "xsd:dateTime" && typeof val === "number") {
-      val = new Date(val).toISOString();
-      if (methodRequest.DATETIME_MILLISECONDS === false)
-        val = val.replace(".000", "");
+      try {
+        val = new Date(val).toISOString();
+        if (methodRequest.DATETIME_MILLISECONDS === false)
+          val = val.replace(".000", "");
+      } catch {
+        // RangeError: outside the range of Date, so sent as is
+      }
     }
     if (p[2] === "xsd:boolean" && typeof val === "boolean")
       if (methodRequest.BOOLEAN_LITERAL === false) val = +val;
