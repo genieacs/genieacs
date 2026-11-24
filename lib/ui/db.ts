@@ -1,6 +1,6 @@
 import { Script } from "node:vm";
 import { Readable } from "node:stream";
-import { ObjectId, WithoutId } from "mongodb";
+import { Filter, ObjectId, WithoutId } from "mongodb";
 import { encodeTag, escapeRegExp } from "../util.ts";
 import { Fault, SessionFault, Task } from "../types.ts";
 import { collections, filesBucket, uploadsBucket } from "../db/db.ts";
@@ -295,12 +295,11 @@ interface QueryOptions {
   };
 }
 
-export async function* query(
+export function query(
   resource: string,
   filter: Expression,
   options?: QueryOptions,
 ): AsyncGenerator<any, void, undefined> {
-  options = options || {};
   const now = Date.now();
   filter = filter.evaluate((e) => {
     if (e instanceof Expression.FunctionCall) {
@@ -308,7 +307,15 @@ export async function* query(
     }
     return e;
   });
-  const q = toMongoQuery(filter, resource);
+  // Built now so an invalid filter throws before any results are streamed
+  return find(resource, toMongoQuery(filter, resource), options || {});
+}
+
+async function* find(
+  resource: string,
+  q: Filter<unknown> | false,
+  options: QueryOptions,
+): AsyncGenerator<any, void, undefined> {
   if (!q) return;
 
   const collection = collections[resource as keyof typeof collections];

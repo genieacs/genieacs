@@ -26,6 +26,19 @@ function logUnauthorizedWarning(log: { message: string }): void {
   logger.accessWarn(log);
 }
 
+// For an error caused by invalid input, such as a filter that doesn't parse
+function badRequest(
+  ctx: { body: unknown; status: number },
+  log: { message: string },
+  err: unknown,
+): void {
+  if (!(err instanceof Error)) throw err;
+  log.message += " failed";
+  logger.accessWarn(log);
+  ctx.body = `${err.name}: ${err.message}`;
+  ctx.status = 400;
+}
+
 const RESOURCE_DELETE = 1 << 0;
 const RESOURCE_PUT = 1 << 1;
 
@@ -149,11 +162,6 @@ for (const [resource, flags] of Object.entries(resources)) {
   router.head(`/${resource}`, async (ctx) => {
     const authorizer: Authorizer = ctx.state.authorizer;
     let filter: Expression = authorizer.getFilter(resource, 1);
-    if (ctx.request.query.filter)
-      filter = Expression.and(
-        filter,
-        Expression.parse(singleParam(ctx.request.query.filter)),
-      );
 
     const log = {
       message: `Count ${resource}`,
@@ -183,7 +191,18 @@ for (const [resource, flags] of Object.entries(resources)) {
       );
     }
 
-    const count = await db.count(resource, filter);
+    let countPromise: Promise<number>;
+    try {
+      if (ctx.request.query.filter)
+        filter = Expression.and(
+          filter,
+          Expression.parse(singleParam(ctx.request.query.filter)),
+        );
+      countPromise = db.count(resource, filter);
+    } catch (err) {
+      return void badRequest(ctx, log, err);
+    }
+    const count = await countPromise;
 
     ctx.set("X-Total-Count", `${count}`);
     ctx.body = "";
@@ -196,11 +215,6 @@ for (const [resource, flags] of Object.entries(resources)) {
     const authorizer: Authorizer = ctx.state.authorizer;
     const options: Parameters<typeof db.query>[2] = {};
     let filter: Expression = authorizer.getFilter(resource, 2);
-    if (ctx.request.query.filter)
-      filter = Expression.and(
-        filter,
-        Expression.parse(singleParam(ctx.request.query.filter)),
-      );
     if (ctx.request.query.limit) options.limit = +ctx.request.query.limit;
     if (ctx.request.query.skip) options.skip = +ctx.request.query.skip;
     if (ctx.request.query.sort)
@@ -242,13 +256,25 @@ for (const [resource, flags] of Object.entries(resources)) {
       );
     }
 
+    let docs: AsyncGenerator<any>;
+    try {
+      if (ctx.request.query.filter)
+        filter = Expression.and(
+          filter,
+          Expression.parse(singleParam(ctx.request.query.filter)),
+        );
+      docs = db.query(resource, filter, options);
+    } catch (err) {
+      return void badRequest(ctx, log, err);
+    }
+
     logger.accessInfo(log);
     ctx.type = "application/json";
     ctx.body = Readable.from(
       (async function* () {
         let c = 0;
         yield "[\n";
-        for await (const obj of db.query(resource, filter, options))
+        for await (const obj of docs)
           yield (c++ ? "," : "") + JSON.stringify(obj) + "\n";
         yield "]";
       })(),
@@ -260,11 +286,6 @@ for (const [resource, flags] of Object.entries(resources)) {
     const authorizer: Authorizer = ctx.state.authorizer;
     const options: Parameters<typeof db.query>[2] = { projection: {} };
     let filter: Expression = authorizer.getFilter(resource, 2);
-    if (ctx.request.query.filter)
-      filter = Expression.and(
-        filter,
-        Expression.parse(singleParam(ctx.request.query.filter)),
-      );
     if (ctx.request.query.limit) options.limit = +ctx.request.query.limit;
     if (ctx.request.query.skip) options.skip = +ctx.request.query.skip;
     if (ctx.request.query.sort)
@@ -318,6 +339,18 @@ for (const [resource, flags] of Object.entries(resources)) {
       );
     }
 
+    let docs: AsyncGenerator<any>;
+    try {
+      if (ctx.request.query.filter)
+        filter = Expression.and(
+          filter,
+          Expression.parse(singleParam(ctx.request.query.filter)),
+        );
+      docs = db.query(resource, filter, options);
+    } catch (err) {
+      return void badRequest(ctx, log, err);
+    }
+
     logger.accessInfo(log);
     ctx.type = "text/csv";
     ctx.attachment(
@@ -328,7 +361,7 @@ for (const [resource, flags] of Object.entries(resources)) {
       (async function* () {
         yield Object.keys(columns).map((k) => `"${k.replace(/"/, '""')}"`) +
           "\n";
-        for await (const obj of db.query(resource, filter, options)) {
+        for await (const obj of docs) {
           const arr = Object.values(columns).map((exp) => {
             return exp.evaluate((e) => {
               if (e instanceof Expression.Literal) return e;
@@ -508,11 +541,7 @@ for (const [resource, flags] of Object.entries(resources)) {
       try {
         await apiFunctions.putResource(resource, id, obj);
       } catch (err) {
-        if (!(err instanceof Error)) throw err;
-        log.message += " failed";
-        logger.accessWarn(log);
-        ctx.body = `${err.name}: ${err.message}`;
-        return void (ctx.status = 400);
+        return void badRequest(ctx, log, err);
       }
 
       logger.accessInfo(log);
@@ -805,12 +834,8 @@ router.post("/devices/:id/tags", async (ctx) => {
 
   try {
     await db.updateDeviceTags(ctx.params.id, ctx.request.body);
-  } catch (error) {
-    if (!(error instanceof Error)) throw error;
-    log.message += " failed";
-    logger.accessWarn(log);
-    ctx.body = error.message;
-    return void (ctx.status = 400);
+  } catch (err) {
+    return void badRequest(ctx, log, err);
   }
 
   logger.accessInfo(log);
