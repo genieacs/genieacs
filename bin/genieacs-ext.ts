@@ -7,7 +7,9 @@ let script: Record<
   (args: unknown[], cb: (err: Error | null, res: unknown) => void) => void
 >;
 
-function errorToFault(err: unknown): Fault {
+function errorToFault(err: unknown): Fault | null {
+  if (!err) return null;
+
   if (!(err instanceof Error) || !err.name)
     return { code: "ext", message: `${err}` };
 
