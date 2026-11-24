@@ -224,13 +224,13 @@ export function parseExpression(cursor: Cursor, presedence = 0): Expression {
   } else if (char === CHAR_SINGLE_QUOTE) {
     cursor.step();
     const cursor2 = cursor.fork();
-    for (
-      cursor2.descend([]);
-      cursor2.charCode !== CHAR_SINGLE_QUOTE;
-      cursor2.step()
-    ) {
+    for (cursor2.descend([]); ; cursor2.step()) {
       if (!cursor2.charCode) throw new Error("Unterminated string");
-      if (cursor2.charCode === CHAR_BACKSLASH) cursor2.step();
+      // As in SQL, only a doubled quote is escaped; a backslash is literal
+      if (cursor2.charCode === CHAR_SINGLE_QUOTE) {
+        if (cursor2.fork().step().charCode !== CHAR_SINGLE_QUOTE) break;
+        cursor2.step();
+      }
     }
     cursor2.ascend();
     const str = cursor.read(cursor2);
