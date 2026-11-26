@@ -986,33 +986,30 @@ export function likeImplies(pat1: string[], pat2: string[]): boolean {
   }
 }
 
+// True if no string matches both patterns
 export function likeDisjoint(pat1: string[], pat2: string[]): boolean {
-  const left1Idx = pat1.indexOf("\\%");
-  const left2Idx = pat2.indexOf("\\%");
-  const right1Idx = pat1.lastIndexOf("\\%");
-  const right2Idx = pat2.lastIndexOf("\\%");
-
-  const left1 = pat1.slice(0, left1Idx !== -1 ? left1Idx : pat1.length);
-  const left2 = pat2.slice(0, left2Idx !== -1 ? left2Idx : pat2.length);
-  const right1 = pat1.slice(right1Idx !== -1 ? right1Idx + 1 : 0).reverse();
-  const right2 = pat2.slice(right2Idx !== -1 ? right2Idx + 1 : 0).reverse();
-
-  for (let i = 0; i < Math.min(left1.length, left2.length); ++i) {
-    if (left1[i] !== left2[i] && left1[i] !== "\\_" && left2[i] !== "\\_")
-      return true;
+  const wild = (c: string): boolean => c === "\\%" || c === "\\_";
+  const seen = new Set<number>();
+  // Positions in the two patterns that some string can reach together
+  const stack: [number, number][] = [[0, 0]];
+  while (stack.length) {
+    const [i, j] = stack.pop()!;
+    const key = i * (pat2.length + 1) + j;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    // Too costly to decide, so not known to be disjoint
+    if (seen.size > 10000) return false;
+    if (i === pat1.length && j === pat2.length) return false;
+    const a = pat1[i];
+    const b = pat2[j];
+    // A % can match nothing
+    if (a === "\\%") stack.push([i + 1, j]);
+    if (b === "\\%") stack.push([i, j + 1]);
+    // Or both match the same character
+    if (a != null && b != null && (a === b || wild(a) || wild(b)))
+      stack.push([a === "\\%" ? i : i + 1, b === "\\%" ? j : j + 1]);
   }
-
-  for (let i = 0; i < Math.min(right1.length, right2.length); ++i) {
-    if (right1[i] !== right2[i] && right1[i] !== "\\_" && right2[i] !== "\\_")
-      return true;
-  }
-
-  if (pat1.length === left1.length)
-    return pat2.filter((c) => c !== "\\%").length > pat1.length;
-  else if (pat2.length === left2.length)
-    return pat1.filter((c) => c !== "\\%").length > pat2.length;
-
-  return false;
+  return true;
 }
 
 export function minimize(expr: Expression, boolean = false): Expression {
