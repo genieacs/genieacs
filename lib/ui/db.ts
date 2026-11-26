@@ -392,12 +392,19 @@ export async function updateDeviceTags(
     if (onOff) add.push(tag);
     else pull.push(tag);
   }
-  const object: Record<string, any> = {};
-
-  if (add?.length) object["$addToSet"] = { _tags: { $each: add } };
-  if (pull?.length) object["$pullAll"] = { _tags: pull };
-
-  await collections.devices.updateOne({ _id: deviceId }, object);
+  // Mongo doesn't allow $addToSet and $pullAll on the same field at once
+  if (add.length) {
+    await collections.devices.updateOne(
+      { _id: deviceId },
+      { $addToSet: { _tags: { $each: add } } },
+    );
+  }
+  if (pull.length) {
+    await collections.devices.updateOne(
+      { _id: deviceId },
+      { $pullAll: { _tags: pull } },
+    );
+  }
 }
 
 export async function putPreset(
