@@ -110,7 +110,10 @@ export default class Authorizer {
             if (paramName.length) value = o[entry][paramName.toString()];
             else value = o[entry];
           }
-          return new Expression.Literal(value);
+          // Objects and arrays aren't expression values, so use their JSON
+          if (typeof value === "object" && value !== null)
+            value = JSON.stringify(value);
+          return new Expression.Literal(value ?? null);
         } else if (exp instanceof Expression.FunctionCall) {
           if (exp.name === "NOW") return new Expression.Literal(now);
         }
