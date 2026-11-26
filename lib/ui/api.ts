@@ -39,6 +39,17 @@ function badRequest(
   ctx.status = 400;
 }
 
+function parseSort(str: string): Record<string, number> {
+  const sort = JSON.parse(str);
+  if (
+    !sort ||
+    typeof sort !== "object" ||
+    Object.values(sort).some((v) => typeof v !== "number")
+  )
+    throw new Error("Invalid sort");
+  return sort;
+}
+
 const RESOURCE_DELETE = 1 << 0;
 const RESOURCE_PUT = 1 << 1;
 
@@ -217,8 +228,6 @@ for (const [resource, flags] of Object.entries(resources)) {
     let filter: Expression = authorizer.getFilter(resource, 2);
     if (ctx.request.query.limit) options.limit = +ctx.request.query.limit;
     if (ctx.request.query.skip) options.skip = +ctx.request.query.skip;
-    if (ctx.request.query.sort)
-      options.sort = JSON.parse(singleParam(ctx.request.query.sort));
     if (ctx.request.query.projection) {
       options.projection = singleParam(ctx.request.query.projection)
         .split(",")
@@ -258,6 +267,10 @@ for (const [resource, flags] of Object.entries(resources)) {
 
     let docs: AsyncGenerator<any>;
     try {
+      if (ctx.request.query.sort) {
+        options.sort = parseSort(singleParam(ctx.request.query.sort));
+        log.sort = options.sort;
+      }
       if (ctx.request.query.filter)
         filter = Expression.and(
           filter,
@@ -288,8 +301,6 @@ for (const [resource, flags] of Object.entries(resources)) {
     let filter: Expression = authorizer.getFilter(resource, 2);
     if (ctx.request.query.limit) options.limit = +ctx.request.query.limit;
     if (ctx.request.query.skip) options.skip = +ctx.request.query.skip;
-    if (ctx.request.query.sort)
-      options.sort = JSON.parse(singleParam(ctx.request.query.sort));
 
     const log = {
       message: `Query ${resource} (CSV)`,
@@ -305,23 +316,7 @@ for (const [resource, flags] of Object.entries(resources)) {
       return void (ctx.status = 403);
     }
 
-    const columnsStr: Record<string, string> = JSON.parse(
-      singleParam(ctx.request.query.columns!),
-    );
-
     const now = Date.now();
-    const columns: Record<string, Expression> = Object.fromEntries(
-      Object.entries(columnsStr).map(([k, v]) => {
-        let exp = Expression.parse(v);
-        exp = exp.evaluate((e) => {
-          if (e instanceof Expression.FunctionCall && e.name === "NOW")
-            return new Expression.Literal(now);
-          return e;
-        });
-        for (const p of extractPaths(exp)) options.projection[p.toString()] = 1;
-        return [k, exp];
-      }),
-    );
 
     // Exclude temporary tasks and faults
     if (resource === "tasks" || resource === "faults") {
@@ -339,8 +334,30 @@ for (const [resource, flags] of Object.entries(resources)) {
       );
     }
 
+    let columns: Record<string, Expression>;
     let docs: AsyncGenerator<any>;
     try {
+      if (ctx.request.query.sort) {
+        options.sort = parseSort(singleParam(ctx.request.query.sort));
+        log.sort = options.sort;
+      }
+      const columnsStr = JSON.parse(singleParam(ctx.request.query.columns!));
+      if (!columnsStr || typeof columnsStr !== "object")
+        throw new Error("Invalid columns");
+      columns = Object.fromEntries(
+        Object.entries(columnsStr).map(([k, v]) => {
+          if (typeof v !== "string") throw new Error("Invalid columns");
+          let exp = Expression.parse(v);
+          exp = exp.evaluate((e) => {
+            if (e instanceof Expression.FunctionCall && e.name === "NOW")
+              return new Expression.Literal(now);
+            return e;
+          });
+          for (const p of extractPaths(exp))
+            options.projection[p.toString()] = 1;
+          return [k, exp];
+        }),
+      );
       if (ctx.request.query.filter)
         filter = Expression.and(
           filter,

@@ -12,6 +12,7 @@ import {
 } from "../db/util.ts";
 import * as MongoTypes from "../db/types.ts";
 import Expression, { parseList, Value } from "../common/expression.ts";
+import Path from "../common/path.ts";
 import { toMongoQuery } from "../db/synth.ts";
 
 function processDeviceProjection(
@@ -298,7 +299,7 @@ interface QueryOptions {
 export function query(
   resource: string,
   filter: Expression,
-  options?: QueryOptions,
+  options: QueryOptions = {},
 ): AsyncGenerator<any, void, undefined> {
   const now = Date.now();
   filter = filter.evaluate((e) => {
@@ -307,8 +308,17 @@ export function query(
     }
     return e;
   });
+
+  // Mongo only rejects these once results are being streamed
+  if ((options.skip ?? 0) < 0) throw new Error("Invalid skip");
+  const sort = Object.entries(options.sort ?? {});
+  if (sort.length > 32 || sort.some(([, v]) => !v))
+    throw new Error("Invalid sort");
+  for (const [k] of sort) Path.parse(k);
+  for (const k of Object.keys(options.projection ?? {})) Path.parse(k);
+
   // Built now so an invalid filter throws before any results are streamed
-  return find(resource, toMongoQuery(filter, resource), options || {});
+  return find(resource, toMongoQuery(filter, resource), options);
 }
 
 async function* find(
@@ -338,11 +348,7 @@ async function* find(
   if (options.sort) {
     let s = Object.entries(options.sort)
       .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
-      .reduce(
-        (obj, [k, v]) =>
-          Object.assign(obj, { [k]: Math.min(Math.max(v, -1), 1) }),
-        {},
-      );
+      .reduce((obj, [k, v]) => Object.assign(obj, { [k]: Math.sign(v) }), {});
 
     if (resource === "devices") s = processDeviceSort(s);
     cursor.sort(s);
