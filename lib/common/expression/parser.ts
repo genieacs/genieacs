@@ -535,16 +535,21 @@ export function stringifyExpression(exp: Expression, level = 0): string {
 }
 
 // As in SQL, an escape must be one character before %, _ or itself
+export function checkLikeEscape(pat: string, esc?: string): void {
+  if (esc == null) return;
+  if (esc.length !== 1) throw new Error("Invalid escape in 'LIKE' pattern");
+  for (let i = 0; i < pat.length; ++i)
+    if (pat[i] === esc && ![esc, "%", "_"].includes(pat[++i]))
+      throw new Error("Invalid escape in 'LIKE' pattern");
+}
+
 export function parseLikePattern(pat: string, esc?: string): string[] {
-  if (esc != null && esc.length !== 1)
-    throw new Error("Invalid escape in 'LIKE' pattern");
+  checkLikeEscape(pat, esc);
   const chars = pat.split("");
 
   for (let i = 0; i < chars.length; ++i) {
     const c = chars[i];
     if (c === esc) {
-      if (![esc, "%", "_"].includes(chars[i + 1]))
-        throw new Error("Invalid escape in 'LIKE' pattern");
       chars[i] = chars[i + 1];
       chars[i + 1] = "";
     } else if (c === "_") {
@@ -557,36 +562,27 @@ export function parseLikePattern(pat: string, esc?: string): string[] {
   return chars.filter((c) => c);
 }
 
-export function likePatternToRegExp(
-  pat: string,
-  esc?: string,
-  flags = "",
-): RegExp {
-  const convChars: Record<string, string> = {
-    "-": "\\-",
-    "/": "\\/",
-    "\\": "\\/",
-    "^": "\\^",
-    $: "\\$",
-    "*": "\\*",
-    "+": "\\+",
-    "?": "\\?",
-    ".": "\\.",
-    "(": "\\(",
-    ")": "\\)",
-    "|": "\\|",
-    "[": "\\[",
-    "]": "\\]",
-    "{": "\\{",
-    "}": "\\}",
-    "\\%": ".*",
-    "\\_": ".",
-  };
-  let chars = parseLikePattern(pat, esc);
-  if (!chars.length) return new RegExp("^$", flags);
-  chars = chars.map((c) => convChars[c] || c);
-  chars[0] = chars[0] === ".*" ? "" : "^" + chars[0];
-  const l = chars.length - 1;
-  chars[l] = [".*", ""].includes(chars[l]) ? "" : chars[l] + "$";
-  return new RegExp(chars.join(""), flags);
+// A loop rather than a regex, which can backtrack for exponential time
+export function likeMatches(pat: string, val: string, esc?: string): boolean {
+  checkLikeEscape(pat, esc);
+  // Where to retry from after the last %, in the pattern and in the value
+  let retry = -1;
+  let from = 0;
+  let p = 0;
+  for (let v = 0; v < val.length; ) {
+    const escaped = p < pat.length && pat[p] === esc;
+    const c = escaped ? pat[p + 1] : pat[p];
+    if (c === "%" && !escaped) {
+      retry = ++p;
+      from = v;
+    } else if (c === val[v] || (c === "_" && !escaped)) {
+      p += escaped ? 2 : 1;
+      ++v;
+    } else if (retry >= 0) {
+      p = retry;
+      v = ++from;
+    } else return false;
+  }
+  while (pat[p] === "%" && pat[p] !== esc) ++p;
+  return p === pat.length;
 }

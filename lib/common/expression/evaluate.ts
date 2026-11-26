@@ -1,5 +1,5 @@
 import Expression from "../expression.ts";
-import { likePatternToRegExp } from "./parser.ts";
+import { checkLikeEscape, likeMatches } from "./parser.ts";
 
 function compare(
   a: boolean | number | string,
@@ -32,12 +32,6 @@ function toString(a: boolean | number | string): string {
       return (+a).toString();
   }
 }
-
-// By pattern, with the escape character it was built for
-const regExpCache = new WeakMap<
-  Expression.Literal,
-  [string | undefined, RegExp]
->();
 
 export function reduce(exp: Expression): Expression {
   if (exp instanceof Expression.Literal) return exp;
@@ -148,19 +142,17 @@ export function reduce(exp: Expression): Expression {
         if (e !== undefined && e.length !== 1)
           return new Expression.Literal(null);
         if (exp.right instanceof Expression.Literal) {
-          let c = regExpCache.get(exp.right);
-          if (!c || c[0] !== e) {
-            try {
-              c = [e, likePatternToRegExp(toString(exp.right.value!), e)];
-            } catch {
-              // An invalid escape is NULL here, where SQL raises an error
-              return new Expression.Literal(null);
+          const pat = toString(exp.right.value!);
+          try {
+            if (exp.left instanceof Expression.Literal) {
+              const res = likeMatches(pat, toString(exp.left.value!), e);
+              return new Expression.Literal(res === (exp.operator === "LIKE"));
             }
-            regExpCache.set(exp.right, c);
-          }
-          if (exp.left instanceof Expression.Literal) {
-            const res = c[1].test(toString(exp.left.value!));
-            return new Expression.Literal(res === (exp.operator === "LIKE"));
+            // Invalid whatever the value
+            checkLikeEscape(pat, e);
+          } catch {
+            // An invalid escape is NULL here, where SQL raises an error
+            return new Expression.Literal(null);
           }
         }
       }

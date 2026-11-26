@@ -206,32 +206,31 @@ class MongoClauseLike extends MongoClause {
   }
 
   toQuery(truthy: boolean): Filter<unknown> {
-    const convChars: Record<string, string> = {
-      "-": "\\-",
-      "/": "\\/",
-      "\\": "\\/",
-      "^": "\\^",
-      $: "\\$",
-      "*": "\\*",
-      "+": "\\+",
-      "?": "\\?",
-      ".": "\\.",
-      "(": "\\(",
-      ")": "\\)",
-      "|": "\\|",
-      "[": "\\[",
-      "]": "\\]",
-      "{": "\\{",
-      "}": "\\}",
-      "\\%": ".*",
-      "\\_": ".",
-    };
-
-    const chars = this.pattern.map((c) => convChars[c] ?? c);
-    chars[0] = chars[0] === ".*" ? "" : "^" + chars[0];
-    const l = chars.length - 1;
-    chars[l] = [".*", ""].includes(chars[l]) ? "" : chars[l] + "$";
-    const pattern = chars.join("");
+    const esc = (c: string): string =>
+      c.replace(/[\\^$.*+?()[\]{}|-]/g, "\\$&");
+    const re = (p: string[]): string =>
+      p.map((c) => (c === "\\_" ? "." : esc(c))).join("");
+    // The parts between each %
+    const parts: string[][] = [[]];
+    for (const c of this.pattern)
+      if (c === "\\%") parts.push([]);
+      else parts[parts.length - 1].push(c);
+    const last = parts.length > 1 ? parts.pop()! : null;
+    // The leftmost place of each middle part, scanned possessively, as
+    // backtracking can take exponential time or hit the engine's limit
+    const middle = parts.slice(1).map((part) => {
+      let u = 0;
+      while (part[u] === "\\_") ++u;
+      const skip = u ? `.{${u}}` : "";
+      if (u === part.length) return skip;
+      const c = esc(part[u]);
+      const rest = re(part.slice(u + 1));
+      if (!rest) return `${skip}[^${c}]*+${c}`;
+      return `${skip}(?:[^${c}]*+${c}(?!${rest}))*+[^${c}]*+${c}${rest}`;
+    });
+    // \z, as $ also matches before a final newline
+    const end = last == null ? "\\z" : last.length ? `.*${re(last)}\\z` : "";
+    const pattern = `^${re(parts[0])}${middle.join("")}${end}`;
     const options = this.caseSensitive ? "s" : "is";
     if (truthy) {
       return { [this.parameter]: { $regularExpression: { options, pattern } } };

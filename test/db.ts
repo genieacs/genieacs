@@ -110,7 +110,7 @@ void test("toMongoQuery", async () => {
       "Param1 LIKE 'value'",
       {
         "Param1._value": {
-          $regularExpression: { options: "s", pattern: "^value$" },
+          $regularExpression: { options: "s", pattern: "^value\\z" },
         },
       },
     ],
@@ -118,7 +118,7 @@ void test("toMongoQuery", async () => {
       "LOWER(Param1) LIKE 'value'",
       {
         "Param1._value": {
-          $regularExpression: { options: "is", pattern: "^value$" },
+          $regularExpression: { options: "is", pattern: "^value\\z" },
         },
       },
     ],

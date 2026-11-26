@@ -1,6 +1,6 @@
 import { espresso, complement, tautology } from "espresso-iisojs";
 import Expression from "../expression.ts";
-import { parseLikePattern } from "./parser.ts";
+import { likeMatches, parseLikePattern } from "./parser.ts";
 import normalize from "./normalize.ts";
 
 type Minterm = number[];
@@ -263,7 +263,9 @@ export namespace Clause {
   }
 
   export class Like extends Clause {
-    public readonly caseSensitive: boolean;
+    // UPPER or LOWER on lhs, if any
+    public readonly fn?: "UPPER" | "LOWER";
+    // The pattern has letters fn can't give, so it never matches
     public readonly contradiction: boolean;
     public readonly pattern: string[];
     public readonly lhs: Clause;
@@ -279,19 +281,17 @@ export namespace Clause {
       // Case is checked without the escape characters
       const text = this.pattern.join("");
       const exp = lhs.expression();
-      let caseSensitive = true;
       let contradiction = false;
       if (exp instanceof Expression.FunctionCall) {
         if (exp.name === "UPPER" || exp.name === "LOWER") {
           const p =
             exp.name === "UPPER" ? text.toUpperCase() : text.toLowerCase();
-          if (p === text) caseSensitive = false;
-          else contradiction = true;
+          contradiction = p !== text;
+          this.fn = exp.name;
           lhs = new Exp(exp.args[0]);
         }
       }
       this.lhs = lhs;
-      this.caseSensitive = caseSensitive;
       this.contradiction = contradiction;
     }
     getMinterms(context: SynthContextBase<Clause>, res: number): Minterm[] {
@@ -313,17 +313,7 @@ export namespace Clause {
     }
     expression(): Expression {
       let lhs = this.lhs.expression();
-      // As in the constructor, without the escape characters
-      const text = this.pattern.join("");
-      if (this.contradiction) {
-        if (text === text.toLocaleUpperCase())
-          lhs = new Expression.FunctionCall("LOWER", [lhs]);
-        else lhs = new Expression.FunctionCall("UPPER", [lhs]);
-      } else if (!this.caseSensitive) {
-        if (text === text.toLocaleUpperCase())
-          lhs = new Expression.FunctionCall("UPPER", [lhs]);
-        else lhs = new Expression.FunctionCall("LOWER", [lhs]);
-      }
+      if (this.fn) lhs = new Expression.FunctionCall(this.fn, [lhs]);
       const rhs = new Expression.Literal(this.rhs);
       const esc =
         this.esc != null ? new Expression.Literal(this.esc) : undefined;
@@ -601,7 +591,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
           if (l2.contradiction) continue;
           let p1 = l1.pattern;
           let p2 = l2.pattern;
-          if (!l1.caseSensitive || !l2.caseSensitive) {
+          if (l1.fn || l2.fn) {
             p1 = p1.map((c) => c.toLowerCase());
             p2 = p2.map((c) => c.toLowerCase());
           }
@@ -610,10 +600,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
               (this.getVar(l1) << 2) ^ 3,
               (this.getVar(l2) << 2) ^ 3,
             ]);
-          } else if (
-            (!l1.caseSensitive || l2.caseSensitive) &&
-            likeImplies(p1, p2)
-          ) {
+          } else if ((l1.fn || !l2.fn) && likeImplies(p1, p2)) {
             dcSet.push([
               (this.getVar(l1) << 2) ^ 2,
               (this.getVar(l2) << 2) ^ 3,
@@ -622,10 +609,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
               (this.getVar(l1) << 2) ^ 1,
               (this.getVar(l2) << 2) ^ 0,
             ]);
-          } else if (
-            (!l2.caseSensitive || l1.caseSensitive) &&
-            likeImplies(p2, p1)
-          ) {
+          } else if ((l2.fn || !l1.fn) && likeImplies(p2, p1)) {
             dcSet.push([
               (this.getVar(l1) << 2) ^ 3,
               (this.getVar(l2) << 2) ^ 2,
@@ -647,20 +631,23 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
       for (const like of likeGroup) {
         if (like.contradiction) continue;
 
-        const pattern = like.caseSensitive
-          ? like.pattern
-          : like.pattern.map((c) => c.toLowerCase());
+        const pattern = like.fn
+          ? like.pattern.map((c) => c.toLowerCase())
+          : like.pattern;
 
         const likeVar = this.getVar(like);
 
         for (const compare of compareGroupAll.filter((c) => c.op === "=")) {
           if (typeof compare.rhs !== "string") continue;
 
-          const value = like.caseSensitive
-            ? compare.rhs
-            : compare.rhs.toLowerCase();
+          const value =
+            like.fn === "UPPER"
+              ? compare.rhs.toUpperCase()
+              : like.fn === "LOWER"
+                ? compare.rhs.toLowerCase()
+                : compare.rhs;
 
-          const matches = likeMatches(pattern, value, true);
+          const matches = likeMatches(like.rhs, value, like.esc);
           const eqVar = this.getVar(compare);
 
           if (matches) {
@@ -681,9 +668,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
           for (const compare of compareGroupAll.filter((c) => c.op === "<")) {
             if (typeof compare.rhs !== "string") continue;
 
-            const value = like.caseSensitive
-              ? compare.rhs
-              : compare.rhs.toLowerCase();
+            const value = like.fn ? compare.rhs.toLowerCase() : compare.rhs;
             const ltVar = this.getVar(compare);
 
             if (value <= prefix) {
@@ -697,9 +682,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
             for (const compare of compareGroupAll.filter((c) => c.op === ">")) {
               if (typeof compare.rhs !== "string") continue;
 
-              const value = like.caseSensitive
-                ? compare.rhs
-                : compare.rhs.toLowerCase();
+              const value = like.fn ? compare.rhs.toLowerCase() : compare.rhs;
               const gtVar = this.getVar(compare);
 
               if (value >= upperBound) {
@@ -883,48 +866,6 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
 // create a new SynthContext instance from inside the Clause class.
 export function createSynthContext(): SynthContext {
   return new SynthContext();
-}
-
-function likeMatches(
-  pattern: string[],
-  value: string,
-  caseSensitive: boolean,
-): boolean {
-  if (!caseSensitive) {
-    value = value.toLowerCase();
-    pattern = pattern.map((c) =>
-      c === "\\%" || c === "\\_" ? c : c.toLowerCase(),
-    );
-  }
-
-  let pi = 0;
-  let vi = 0;
-  let backtrackPi = -1;
-  let backtrackVi = -1;
-
-  while (vi < value.length) {
-    if (pi < pattern.length && pattern[pi] === "\\%") {
-      backtrackPi = pi;
-      backtrackVi = vi;
-      pi++;
-    } else if (
-      pi < pattern.length &&
-      (pattern[pi] === "\\_" || pattern[pi] === value[vi])
-    ) {
-      pi++;
-      vi++;
-    } else if (backtrackPi >= 0) {
-      pi = backtrackPi + 1;
-      backtrackVi++;
-      vi = backtrackVi;
-    } else {
-      return false;
-    }
-  }
-
-  while (pi < pattern.length && pattern[pi] === "\\%") pi++;
-
-  return pi === pattern.length;
 }
 
 function getLikePrefixUpperBound(prefix: string): string | null {
