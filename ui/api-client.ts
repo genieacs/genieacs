@@ -250,7 +250,7 @@ export async function postTasks(
   for (const t of tasks) {
     t.status = "pending";
     // eslint-disable-next-line @typescript-eslint/no-unused-vars
-    const { device, status, ...t2 } = t;
+    const { _id, device, status, ...t2 } = t;
     tasks2.push(t2);
   }
 

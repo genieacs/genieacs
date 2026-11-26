@@ -250,6 +250,20 @@ export async function awaitSessionEnd(
   return awaitSessionEnd(deviceId, timeout);
 }
 
+// Properties of each task besides name, device, timestamp, expiry, uniqueKey
+const TASK_PROPERTIES: Record<string, string[]> = {
+  getParameterValues: ["parameterNames"],
+  setParameterValues: ["parameterValues"],
+  refreshObject: ["objectName"],
+  deleteObject: ["objectName"],
+  addObject: ["objectName", "parameterValues"],
+  download: ["file", "fileType", "fileName", "targetFileName"],
+  upload: ["fileType", "fileName"],
+  provisions: ["provisions"],
+  reboot: [],
+  factoryReset: [],
+};
+
 // Throws for a task that can't be queued
 export function validateTask(task: any): void {
   if (typeof task !== "object" || !task)
@@ -263,6 +277,7 @@ export function validateTask(task: any): void {
     if (
       !Array.isArray(p) ||
       p.length < 2 ||
+      p.length > 3 ||
       typeof p[0] !== "string" ||
       !p[0].length ||
       !["string", "boolean", "number"].includes(typeof p[1]) ||
@@ -360,6 +375,18 @@ export function validateTask(task: any): void {
 
     default:
       throw new Error("Invalid task name");
+  }
+
+  // Stored as is, so only known properties, and objects only where checked
+  for (const [k, v] of Object.entries(task)) {
+    if (
+      (!["name", "device", "timestamp", "expiry", "uniqueKey"].includes(k) &&
+        !TASK_PROPERTIES[task.name].includes(k)) ||
+      (typeof v === "object" &&
+        v !== null &&
+        !["parameterNames", "parameterValues", "provisions"].includes(k))
+    )
+      throw new Error(`Invalid '${k}' property`);
   }
 }
 

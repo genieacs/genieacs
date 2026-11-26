@@ -746,10 +746,8 @@ router.post("/devices/:id/tasks", async (ctx) => {
 
     let tasks = ctx.request.body as Task[];
 
-    for (const task of tasks) {
-      delete task._id;
+    for (const task of tasks)
       (task as Task & { device: string }).device = deviceId;
-    }
 
     tasks = await apiFunctions.insertTasks(tasks);
 
