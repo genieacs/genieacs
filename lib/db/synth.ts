@@ -406,22 +406,24 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
 
       let p = exp.left;
       let caseSensitive = true;
+      let contradiction = false;
       if (
         p instanceof Expression.FunctionCall &&
         ["UPPER", "LOWER"].includes(p.name)
       ) {
-        if (p.name === "UPPER" && text !== text.toUpperCase())
-          return truthy ? [] : [[]];
-        if (p.name === "LOWER" && text !== text.toLowerCase())
-          return truthy ? [] : [[]];
+        const t = p.name === "UPPER" ? text.toUpperCase() : text.toLowerCase();
+        contradiction = t !== text;
         caseSensitive = false;
         p = p.args[0];
       }
 
       const param = getParam(p, this.collection);
+      const typeClause = new MongoClauseCompare(param, "$gte", "", "string");
+      // Letters the function can't give, so false for any string
+      if (contradiction)
+        return truthy ? [] : [[(this.getVar(typeClause) << 1) ^ 1]];
       const c = new MongoClauseLike(param, pattern, caseSensitive);
       if (truthy) return [[(this.getVar(c) << 1) ^ 1]];
-      const typeClause = new MongoClauseCompare(param, "$gte", "", "string");
       const r = [[this.getVar(c) << 1, (this.getVar(typeClause) << 1) ^ 1]];
       return r;
     } else {
