@@ -846,6 +846,11 @@ router.post("/devices/:id/tags", async (ctx) => {
     logUnauthorizedWarning(log);
     return void (ctx.status = 403);
   }
+  if (
+    Array.isArray(ctx.request.body) ||
+    Object.values(ctx.request.body).some((v) => typeof v !== "boolean")
+  )
+    return void badRequest(ctx, log, new Error("Invalid tags"));
   const { value: res } = await db.query("devices", filter).next();
   if (!res) return void (ctx.status = 404);
 
