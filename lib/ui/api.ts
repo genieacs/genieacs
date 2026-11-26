@@ -696,6 +696,14 @@ router.post("/devices/:id/tasks", async (ctx) => {
     return void (ctx.status = 403);
   }
 
+  try {
+    if (!Array.isArray(ctx.request.body))
+      throw new Error("Tasks must be an array");
+    for (const t of ctx.request.body) apiFunctions.validateTask(t);
+  } catch (err) {
+    return void badRequest(ctx, log, err);
+  }
+
   const socketTimeout = ctx.socket.timeout ?? 0;
 
   // Extend socket timeout while waiting for session
@@ -886,11 +894,13 @@ router.put("/users/:id/password", async (ctx) => {
 
   if (!ctx.state.user) {
     // User not logged in
+    const authPassword = ctx.request.body.authPassword;
     if (
+      typeof authPassword !== "string" ||
       !(await apiFunctions.authLocal(
         ctx.state.configSnapshot,
         username,
-        ctx.request.body.authPassword,
+        authPassword,
       ))
     ) {
       logUnauthorizedWarning(log);
@@ -904,6 +914,8 @@ router.put("/users/:id/password", async (ctx) => {
   }
 
   const newPassword = ctx.request.body.newPassword;
+  if (typeof newPassword !== "string")
+    return void badRequest(ctx, log, new Error("Invalid password"));
 
   if (ctx.state.user) {
     const filter = Expression.and(

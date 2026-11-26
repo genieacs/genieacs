@@ -140,7 +140,11 @@ router.post("/login", async (ctx) => {
     logger.accessWarn(log);
   }
 
-  if (await authLocal(ctx.state.configSnapshot, username, password))
+  if (
+    typeof username === "string" &&
+    typeof password === "string" &&
+    (await authLocal(ctx.state.configSnapshot, username, password))
+  )
     return void success("local");
 
   failure();
@@ -154,13 +158,6 @@ router.post("/logout", async (ctx) => {
     message: "Log out",
     context: ctx,
   });
-});
-
-koa.use(async (ctx, next) => {
-  if (ctx.request.type === "application/octet-stream")
-    ctx.disableBodyParser = true;
-
-  return next();
 });
 
 koa.use(koaBodyParser());
