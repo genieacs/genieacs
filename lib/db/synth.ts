@@ -520,10 +520,10 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         const isType = this.getVar(new MongoClauseType(parameter, "string"));
         for (let i1 = 0; i1 < likes.length; ++i1) {
           const l1 = likes[i1];
-          let p1 = l1.pattern;
           dcSet.push([(this.getVar(l1) << 1) ^ 1, (isType << 1) ^ 0]);
           for (let i2 = i1 + 1; i2 < likes.length; ++i2) {
             const l2 = likes[i2];
+            let p1 = l1.pattern;
             let p2 = l2.pattern;
             if (!l1.caseSensitive || !l2.caseSensitive) {
               p1 = p1.map((c) => c.toLowerCase());

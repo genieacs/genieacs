@@ -977,7 +977,8 @@ export function likeImplies(pat1: string[], pat2: string[]): boolean {
 
     const c = i1 < pat1.length ? pat1[i1] : null;
 
-    if (c !== pat2[i2] && c !== "\\_") {
+    // _ is one character, where % can be any number of them
+    if (c !== pat2[i2] && (c !== "\\_" || pat2[i2] === "\\%")) {
       if (!backtrack) return false;
       [i1, i2] = backtrack;
       ++backtrack[1];
