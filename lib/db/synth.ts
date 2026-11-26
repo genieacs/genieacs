@@ -197,15 +197,12 @@ class MongoClauseType extends MongoClause {
 }
 
 class MongoClauseLike extends MongoClause {
-  readonly pattern: string[];
   constructor(
     public readonly parameter: string,
-    pat: string,
-    esc: string,
+    public readonly pattern: string[],
     public readonly caseSensitive: boolean,
   ) {
     super();
-    this.pattern = parseLikePattern(pat, esc);
   }
 
   toQuery(truthy: boolean): Filter<unknown> {
@@ -392,6 +389,21 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       )
         throw new Error("Right-hand operand of 'LIKE' must be a string");
       const pat = exp.right.value;
+      let esc: string | undefined;
+      if (exp instanceof Expression.Like && exp.escape) {
+        if (
+          !(
+            exp.escape instanceof Expression.Literal &&
+            typeof exp.escape.value === "string"
+          )
+        )
+          throw new Error("Escape character of 'LIKE' must be a string");
+        esc = exp.escape.value;
+      }
+      // normalize() has turned an invalid escape into NULL
+      const pattern = parseLikePattern(pat, esc);
+      // Case is checked without the escape characters
+      const text = pattern.join("");
 
       let p = exp.left;
       let caseSensitive = true;
@@ -399,16 +411,16 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         p instanceof Expression.FunctionCall &&
         ["UPPER", "LOWER"].includes(p.name)
       ) {
-        if (p.name === "UPPER" && pat !== pat.toUpperCase())
+        if (p.name === "UPPER" && text !== text.toUpperCase())
           return truthy ? [] : [[]];
-        if (p.name === "LOWER" && pat !== pat.toLowerCase())
+        if (p.name === "LOWER" && text !== text.toLowerCase())
           return truthy ? [] : [[]];
         caseSensitive = false;
         p = p.args[0];
       }
 
       const param = getParam(p, this.collection);
-      const c = new MongoClauseLike(param, pat, "", caseSensitive);
+      const c = new MongoClauseLike(param, pattern, caseSensitive);
       if (truthy) return [[(this.getVar(c) << 1) ^ 1]];
       const typeClause = new MongoClauseCompare(param, "$gte", "", "string");
       const r = [[this.getVar(c) << 1, (this.getVar(typeClause) << 1) ^ 1]];

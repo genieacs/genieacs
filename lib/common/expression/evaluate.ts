@@ -33,7 +33,11 @@ function toString(a: boolean | number | string): string {
   }
 }
 
-const regExpCache: WeakMap<Expression.Literal, RegExp> = new WeakMap();
+// By pattern, with the escape character it was built for
+const regExpCache = new WeakMap<
+  Expression.Literal,
+  [string | undefined, RegExp]
+>();
 
 export function reduce(exp: Expression): Expression {
   if (exp instanceof Expression.Literal) return exp;
@@ -134,39 +138,31 @@ export function reduce(exp: Expression): Expression {
         const b = toString(exp.right.value!);
         return new Expression.Literal(a + b);
       }
-    } else if (exp.operator === "LIKE") {
-      if (exp.left instanceof Expression.Literal && exp.left.value == null)
-        return exp.left;
-      if (exp.right instanceof Expression.Literal && exp.right.value == null)
-        return exp.right;
-      if (
-        exp.left instanceof Expression.Literal &&
-        exp.right instanceof Expression.Literal
-      ) {
-        const s = toString(exp.left.value!);
-        let r = regExpCache.get(exp.right);
-        if (!r) {
-          r = likePatternToRegExp(toString(exp.right.value!));
-          regExpCache.set(exp.right, r);
+    } else if (exp.operator === "LIKE" || exp.operator === "NOT LIKE") {
+      const esc = exp instanceof Expression.Like ? exp.escape : undefined;
+      for (const e of [exp.left, exp.right, esc])
+        if (e instanceof Expression.Literal && e.value == null) return e;
+      if (!esc || esc instanceof Expression.Literal) {
+        const e = esc && toString(esc.value!);
+        // Not one character, so invalid whatever the pattern
+        if (e !== undefined && e.length !== 1)
+          return new Expression.Literal(null);
+        if (exp.right instanceof Expression.Literal) {
+          let c = regExpCache.get(exp.right);
+          if (!c || c[0] !== e) {
+            try {
+              c = [e, likePatternToRegExp(toString(exp.right.value!), e)];
+            } catch {
+              // An invalid escape is NULL here, where SQL raises an error
+              return new Expression.Literal(null);
+            }
+            regExpCache.set(exp.right, c);
+          }
+          if (exp.left instanceof Expression.Literal) {
+            const res = c[1].test(toString(exp.left.value!));
+            return new Expression.Literal(res === (exp.operator === "LIKE"));
+          }
         }
-        return new Expression.Literal(r.test(s));
-      }
-    } else if (exp.operator === "NOT LIKE") {
-      if (exp.left instanceof Expression.Literal && exp.left.value == null)
-        return exp.left;
-      if (exp.right instanceof Expression.Literal && exp.right.value == null)
-        return exp.right;
-      if (
-        exp.left instanceof Expression.Literal &&
-        exp.right instanceof Expression.Literal
-      ) {
-        const s = toString(exp.left.value!);
-        let r = regExpCache.get(exp.right);
-        if (!r) {
-          r = likePatternToRegExp(toString(exp.right.value!));
-          regExpCache.set(exp.right, r);
-        }
-        return new Expression.Literal(!r.test(s));
       }
     }
   } else if (exp instanceof Expression.FunctionCall) {

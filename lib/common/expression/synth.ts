@@ -72,8 +72,20 @@ function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
     if (exp.operator === "IS NULL" || exp.operator === "IS NOT NULL") return;
     yield* findIsNullDeps(exp.operand);
   } else if (exp instanceof Expression.Binary) {
-    yield* findIsNullDeps(exp.left);
-    yield* findIsNullDeps(exp.right);
+    // Also NULL for an invalid escape, unless reduce() has checked it
+    if (
+      exp instanceof Expression.Like &&
+      exp.escape &&
+      !(
+        exp.right instanceof Expression.Literal &&
+        exp.escape instanceof Expression.Literal
+      )
+    )
+      yield exp;
+    else {
+      yield* findIsNullDeps(exp.left);
+      yield* findIsNullDeps(exp.right);
+    }
   } else if (exp instanceof Expression.FunctionCall) {
     if (exp.name === "NOW") return;
     else if (exp.name === "LOWER" || exp.name === "UPPER")
@@ -262,20 +274,23 @@ export namespace Clause {
       public esc?: string,
     ) {
       super();
+      // normalize() has turned an invalid escape into NULL
+      this.pattern = parseLikePattern(rhs, esc);
+      // Case is checked without the escape characters
+      const text = this.pattern.join("");
       const exp = lhs.expression();
       let caseSensitive = true;
       let contradiction = false;
       if (exp instanceof Expression.FunctionCall) {
         if (exp.name === "UPPER" || exp.name === "LOWER") {
           const p =
-            exp.name === "UPPER" ? rhs.toUpperCase() : rhs.toLowerCase();
-          if (p === rhs) caseSensitive = false;
+            exp.name === "UPPER" ? text.toUpperCase() : text.toLowerCase();
+          if (p === text) caseSensitive = false;
           else contradiction = true;
           lhs = new Exp(exp.args[0]);
         }
       }
       this.lhs = lhs;
-      this.pattern = parseLikePattern(rhs, esc ?? "");
       this.caseSensitive = caseSensitive;
       this.contradiction = contradiction;
     }
@@ -298,20 +313,21 @@ export namespace Clause {
     }
     expression(): Expression {
       let lhs = this.lhs.expression();
+      // As in the constructor, without the escape characters
+      const text = this.pattern.join("");
       if (this.contradiction) {
-        if (this.rhs === this.rhs.toLocaleUpperCase())
+        if (text === text.toLocaleUpperCase())
           lhs = new Expression.FunctionCall("LOWER", [lhs]);
         else lhs = new Expression.FunctionCall("UPPER", [lhs]);
       } else if (!this.caseSensitive) {
-        if (this.rhs === this.rhs.toLocaleUpperCase())
+        if (text === text.toLocaleUpperCase())
           lhs = new Expression.FunctionCall("UPPER", [lhs]);
         else lhs = new Expression.FunctionCall("LOWER", [lhs]);
       }
-      return new Expression.Binary(
-        "LIKE",
-        lhs,
-        new Expression.Literal(this.rhs),
-      );
+      const rhs = new Expression.Literal(this.rhs);
+      const esc =
+        this.esc != null ? new Expression.Literal(this.esc) : undefined;
+      return new Expression.Like("LIKE", lhs, rhs, esc);
     }
   }
 
@@ -436,9 +452,15 @@ export namespace Clause {
               exp.right.value as string | number | boolean,
             );
           }
-        } else if (op === "LIKE") {
-          if (typeof exp.right.value === "string")
-            res = new Like(fromExpression(exp.left), exp.right.value);
+        } else if (op === "LIKE" && typeof exp.right.value === "string") {
+          const pat = exp.right.value;
+          const esc = exp instanceof Expression.Like ? exp.escape : undefined;
+          if (!esc) res = new Like(fromExpression(exp.left), pat);
+          else if (
+            esc instanceof Expression.Literal &&
+            typeof esc.value === "string"
+          )
+            res = new Like(fromExpression(exp.left), pat, esc.value);
         }
       }
     } else if (exp instanceof Expression.Conditional) {
@@ -829,7 +851,12 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
             else if (e.operator === "NOT") expr = e.operand;
           } else if (e instanceof Expression.Binary) {
             if (e.operator === "LIKE")
-              expr = new Expression.Binary("NOT LIKE", e.left, e.right);
+              expr = new Expression.Like(
+                "NOT LIKE",
+                e.left,
+                e.right,
+                e instanceof Expression.Like ? e.escape : undefined,
+              );
             else if (e.operator === "=")
               expr = new Expression.Binary("<>", e.left, e.right);
             else if (e.operator === "<>")

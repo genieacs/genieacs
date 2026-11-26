@@ -304,7 +304,7 @@ export async function putResource(
 }
 
 export async function queryConfig(pattern = "%"): Promise<any[]> {
-  const filter = new Expression.Binary(
+  const filter = new Expression.Like(
     "LIKE",
     new Expression.Parameter(Path.parse("_id")),
     new Expression.Literal(pattern),

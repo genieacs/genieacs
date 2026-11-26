@@ -312,6 +312,15 @@ export function parseExpression(cursor: Cursor, presedence = 0): Expression {
       lhs = new Expression.Unary("IS NULL", lhs);
     } else if (op === "IS NOT NULL") {
       lhs = new Expression.Unary("IS NOT NULL", lhs);
+    } else if (op === "LIKE" || op === "NOT LIKE") {
+      const rhs = parseExpression(cursor2, p);
+      const cursor3 = cursor2.fork();
+      let esc: Expression | undefined;
+      if (/^escape$/i.test(cursor2.read(cursor3.walk((c) => c > 32)))) {
+        esc = parseExpression(cursor3, p);
+        cursor2.sync(cursor3);
+      }
+      lhs = new Expression.Like(op, lhs, rhs, esc);
     } else if (BINARY_OPERATORS.includes(op)) {
       lhs = new Expression.Binary(op, lhs, parseExpression(cursor2, p));
     } else if (op) throw new Error("Unrecognized operator: " + op);
@@ -501,10 +510,10 @@ export function stringifyExpression(exp: Expression, level = 0): string {
   } else if (exp instanceof Expression.Binary) {
     const op = exp.operator;
     if (!(op in PRECEDENCE)) throw new Error("Invalid operator");
-    return wrap(
-      `${stringifyExpression(exp.left, PRECEDENCE[op] - 1)} ${exp.operator} ${stringifyExpression(exp.right, PRECEDENCE[op])}`,
-      op,
-    );
+    let str = `${stringifyExpression(exp.left, PRECEDENCE[op] - 1)} ${exp.operator} ${stringifyExpression(exp.right, PRECEDENCE[op])}`;
+    if (exp instanceof Expression.Like && exp.escape)
+      str += ` ESCAPE ${stringifyExpression(exp.escape, PRECEDENCE[op])}`;
+    return wrap(str, op);
   } else if (exp instanceof Expression.Parameter) {
     return exp.path.toString();
   } else if (exp instanceof Expression.FunctionCall) {
@@ -525,13 +534,18 @@ export function stringifyExpression(exp: Expression, level = 0): string {
   throw new Error("Invalid expression");
 }
 
-export function parseLikePattern(pat: string, esc: string): string[] {
+// As in SQL, an escape must be one character before %, _ or itself
+export function parseLikePattern(pat: string, esc?: string): string[] {
+  if (esc != null && esc.length !== 1)
+    throw new Error("Invalid escape in 'LIKE' pattern");
   const chars = pat.split("");
 
   for (let i = 0; i < chars.length; ++i) {
     const c = chars[i];
     if (c === esc) {
-      chars[i] = chars[i + 1] || "";
+      if (![esc, "%", "_"].includes(chars[i + 1]))
+        throw new Error("Invalid escape in 'LIKE' pattern");
+      chars[i] = chars[i + 1];
       chars[i + 1] = "";
     } else if (c === "_") {
       chars[i] = "\\_";
@@ -543,7 +557,11 @@ export function parseLikePattern(pat: string, esc: string): string[] {
   return chars.filter((c) => c);
 }
 
-export function likePatternToRegExp(pat: string, esc = "", flags = ""): RegExp {
+export function likePatternToRegExp(
+  pat: string,
+  esc?: string,
+  flags = "",
+): RegExp {
   const convChars: Record<string, string> = {
     "-": "\\-",
     "/": "\\/",

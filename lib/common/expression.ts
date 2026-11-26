@@ -200,6 +200,40 @@ export namespace Expression {
     }
   }
 
+  // LIKE or NOT LIKE, with an optional ESCAPE character
+  export class Like extends Binary {
+    declare public readonly operator: "LIKE" | "NOT LIKE";
+
+    constructor(
+      operator: "LIKE" | "NOT LIKE",
+      left: Expression,
+      right: Expression,
+      public readonly escape?: Expression,
+    ) {
+      super(operator, left, right);
+    }
+
+    map(fn: (e: Expression, i: number) => Expression): Like {
+      const left = fn(this.left, 0);
+      const right = fn(this.right, 1);
+      const escape = this.escape && fn(this.escape, 2);
+      if (left === this.left && right === this.right && escape === this.escape)
+        return this;
+      return new Like(this.operator, left, right, escape);
+    }
+
+    async mapAsync(
+      fn: (e: Expression, i: number) => Promise<Expression>,
+    ): Promise<Like> {
+      const left = await fn(this.left, 0);
+      const right = await fn(this.right, 1);
+      const escape = this.escape && (await fn(this.escape, 2));
+      if (left === this.left && right === this.right && escape === this.escape)
+        return this;
+      return new Like(this.operator, left, right, escape);
+    }
+  }
+
   export class FunctionCall extends Expression {
     constructor(
       public readonly name: string,

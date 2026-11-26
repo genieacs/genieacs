@@ -155,7 +155,7 @@ function queryTimestamp(param: Expression, value: string): Expression | null {
 }
 
 function queryString(param: Expression, value: string): Expression {
-  return new Expression.Binary(
+  return new Expression.Like(
     "LIKE",
     new Expression.FunctionCall("LOWER", [param]),
     new Expression.Literal(value.toLowerCase()),
@@ -166,17 +166,17 @@ function queryStringCaseSensitive(
   param: Expression,
   value: string,
 ): Expression {
-  return new Expression.Binary("LIKE", param, new Expression.Literal(value));
+  return new Expression.Like("LIKE", param, new Expression.Literal(value));
 }
 
 function queryStringMonoCase(param: Expression, value: string): Expression {
   return Expression.or(
-    new Expression.Binary(
+    new Expression.Like(
       "LIKE",
       param,
       new Expression.Literal(value.toLowerCase()),
     ),
-    new Expression.Binary(
+    new Expression.Like(
       "LIKE",
       param,
       new Expression.Literal(value.toUpperCase()),
@@ -205,12 +205,12 @@ function queryMac(param: Expression, value: string): Expression | null {
 
   param = new Expression.FunctionCall("LOWER", [param]);
   return Expression.or(
-    new Expression.Binary(
+    new Expression.Like(
       "LIKE",
       param,
       new Expression.Literal(`%${value.replace(/(..)(?!$)/g, "$1:")}%`),
     ),
-    new Expression.Binary(
+    new Expression.Like(
       "LIKE",
       param,
       new Expression.Literal(`%${value.replace(/(.)(.)/g, "$1:$2")}%`),
@@ -240,7 +240,7 @@ function queryMacWildcard(param: Expression, value: string): Expression {
   for (const s of set) {
     res = Expression.or(
       res,
-      new Expression.Binary("LIKE", param, new Expression.Literal(s)),
+      new Expression.Like("LIKE", param, new Expression.Literal(s)),
     );
   }
 
