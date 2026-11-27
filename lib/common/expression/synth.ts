@@ -98,6 +98,14 @@ function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
   } else yield exp;
 }
 
+// A clause is built from the opposite operator, then negated
+const OPPOSITES: Record<string, string> = {
+  "<>": "=",
+  ">=": "<",
+  "<=": ">",
+  "NOT LIKE": "LIKE",
+};
+
 export abstract class Clause {
   private _isNullable: Set<string> | undefined;
   protected _expression: Expression | undefined;
@@ -404,36 +412,26 @@ export namespace Clause {
   }
 
   export function fromExpression(exp: Expression): Clause {
-    let res: Clause | undefined;
-    let negate = false;
     if (exp instanceof Expression.Unary) {
-      let op = exp.operator;
-      negate = true;
-      if (op === "IS NOT NULL") op = "IS NULL";
-      else negate = false;
-      if (op === "NOT") res = new Clause.Not(fromExpression(exp.operand));
-      else if (op === "IS NULL") res = new IsNull(fromExpression(exp.operand));
+      if (exp.operator === "NOT") return new Not(fromExpression(exp.operand));
+      if (exp.operator === "IS NULL")
+        return new IsNull(fromExpression(exp.operand));
+      if (exp.operator === "IS NOT NULL")
+        return new Not(new IsNull(fromExpression(exp.operand)));
     } else if (exp instanceof Expression.Binary) {
-      let op = exp.operator;
-      negate = true;
-      if (op === "NOT LIKE") op = "LIKE";
-      else if (op === "<>") op = "=";
-      else if (op === ">=") op = "<";
-      else if (op === "<=") op = ">";
-      else negate = false;
-
-      if (op === "AND") {
-        res = new Clause.And([
-          fromExpression(exp.left),
-          fromExpression(exp.right),
-        ]);
-      } else if (op === "OR") {
-        negate = true;
-        res = new Clause.And([
-          new Clause.Not(fromExpression(exp.left)),
-          new Clause.Not(fromExpression(exp.right)),
-        ]);
-      } else if (exp.right instanceof Expression.Literal) {
+      if (exp.operator === "AND")
+        return new And([fromExpression(exp.left), fromExpression(exp.right)]);
+      if (exp.operator === "OR") {
+        return new Not(
+          new And([
+            new Not(fromExpression(exp.left)),
+            new Not(fromExpression(exp.right)),
+          ]),
+        );
+      }
+      const op = OPPOSITES[exp.operator] ?? exp.operator;
+      let res: Clause | undefined;
+      if (exp.right instanceof Expression.Literal) {
         if (["=", ">", "<"].includes(op)) {
           if (
             ["boolean", "number", "string"].includes(typeof exp.right.value)
@@ -455,17 +453,16 @@ export namespace Clause {
             res = new Like(fromExpression(exp.left), pat, esc.value);
         }
       }
+      if (res) return op === exp.operator ? res : new Not(res);
     } else if (exp instanceof Expression.Conditional) {
-      res = new Conditional(
+      return new Conditional(
         fromExpression(exp.condition),
         fromExpression(exp.then),
         fromExpression(exp.otherwise),
       );
     }
 
-    if (!res) res = new Exp(exp);
-    if (negate) res = new Not(res);
-    return res;
+    return new Exp(exp);
   }
 }
 

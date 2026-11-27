@@ -75,6 +75,7 @@ void test("minimize", async () => {
   cases.push("(string + decimal) IS NULL");
   cases.push("(string + decimal) = NULL");
   cases.push("COALESCE(string, decimal) = 0");
+  cases.push("decimal >= string");
 
   for (const [s1, s2, s3, op1, op2] of getPermutations(
     STRING_VALUES.filter((s) => s),
