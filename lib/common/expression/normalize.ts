@@ -189,6 +189,9 @@ class Polynomial extends Expression {
   }
 
   public reciprocal(): Polynomial {
+    // The reciprocal of a sum isn't the sum of reciprocals
+    if (this.terms.length > 1)
+      return Polynomial.fromIndeterminate(this.toExpression()).reciprocal();
     const terms = this.terms.map((t) => ({
       indeterminates: t.indeterminates.reciprocal(),
       coefficientNumerator: t.coefficientDenominator,
