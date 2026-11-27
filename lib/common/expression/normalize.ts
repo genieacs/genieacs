@@ -396,7 +396,11 @@ function normalizeCallback(exp: Expression): Expression {
       if (exp.operator === "+") return lhs.add(rhs);
       if (exp.operator === "-") return lhs.subtract(rhs);
       if (exp.operator === "*") return lhs.multiply(rhs);
-      if (exp.operator === "/") return lhs.divide(rhs);
+      if (exp.operator === "/") {
+        if (rhs.terms.every((t) => !t.coefficientNumerator))
+          return new Expression.Literal(null);
+        return lhs.divide(rhs);
+      }
     } else if ([">", ">=", "<", "<=", "=", "<>"].includes(exp.operator)) {
       let lhs: Polynomial | undefined;
       let rhs: Polynomial | undefined;

@@ -137,6 +137,7 @@ export function reduce(exp: Expression): Expression {
           case "*":
             return new Expression.Literal(a * b);
           case "/":
+            if (b === 0) return new Expression.Literal(null);
             return new Expression.Literal(a / b);
         }
       }

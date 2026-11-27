@@ -83,6 +83,8 @@ function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
       )
     )
       yield exp;
+    // Also NULL for a zero divisor
+    else if (exp.operator === "/" || exp.operator === "%") yield exp;
     else {
       yield* findIsNullDeps(exp.left);
       yield* findIsNullDeps(exp.right);
