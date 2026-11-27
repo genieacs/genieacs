@@ -93,6 +93,8 @@ function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
     else if (exp.name === "ROUND") {
       for (const e of exp.args.slice(0, 2)) yield* findIsNullDeps(e);
     }
+  } else if (exp instanceof Expression.Cast) {
+    yield* findIsNullDeps(exp.operand);
   } else yield exp;
 }
 

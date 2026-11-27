@@ -278,6 +278,26 @@ export function parseExpression(cursor: Cursor, presedence = 0): Expression {
         const [condition, then] = pairs.pop()!;
         lhs = new Expression.Conditional(condition, then, lhs);
       }
+    } else if (cursor.charCode === CHAR_OPEN_PAREN && /^cast$/i.test(token)) {
+      cursor.step();
+      cursor.descend([CHAR_CLOSE_PAREN]);
+      const operand = parseExpression(cursor);
+      cursor.skipwhitespace();
+      const asStr = cursor.fork().read(cursor.walk((c) => c > 32));
+      if (!/^as$/i.test(asStr)) throw new Error("Expected AS");
+      cursor.skipwhitespace();
+      const type = cursor.fork().read(cursor.walk((c) => c > 32));
+      if (!/^(boolean|number|string)$/i.test(type))
+        throw new Error("Expected BOOLEAN, NUMBER or STRING");
+      cursor.skipwhitespace();
+      cursor.ascend();
+      if ((cursor.charCode as number) !== CHAR_CLOSE_PAREN)
+        throw new Error("Expected ')'");
+      cursor.step();
+      lhs = new Expression.Cast(
+        operand,
+        type.toUpperCase() as "BOOLEAN" | "NUMBER" | "STRING",
+      );
     } else if (cursor.charCode === CHAR_OPEN_PAREN) {
       cursor.step();
       cursor.descend([CHAR_CLOSE_PAREN]);
@@ -518,6 +538,8 @@ export function stringifyExpression(exp: Expression, level = 0): string {
     return exp.path.toString();
   } else if (exp instanceof Expression.FunctionCall) {
     return `${exp.name}(${exp.args.map((a) => stringifyExpression(a)).join(", ")})`;
+  } else if (exp instanceof Expression.Cast) {
+    return `CAST(${stringifyExpression(exp.operand)} AS ${exp.type})`;
   } else if (exp instanceof Expression.Conditional) {
     let str = `CASE WHEN ${stringifyExpression(exp.condition)} THEN ${stringifyExpression(exp.then)}`;
     if (

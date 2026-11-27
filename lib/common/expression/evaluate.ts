@@ -33,6 +33,33 @@ function toString(a: boolean | number | string): string {
   }
 }
 
+const BOOLEAN_OPERATORS = new Set([
+  "NOT",
+  "IS NULL",
+  "IS NOT NULL",
+  "AND",
+  "OR",
+  "=",
+  "<>",
+  ">",
+  ">=",
+  "<",
+  "<=",
+  "LIKE",
+  "NOT LIKE",
+]);
+
+function isBoolean(exp: Expression): boolean {
+  if (exp instanceof Expression.Literal)
+    return exp.value == null || typeof exp.value === "boolean";
+  if (exp instanceof Expression.Conditional)
+    return isBoolean(exp.then) && isBoolean(exp.otherwise);
+  if (exp instanceof Expression.Cast) return exp.type === "BOOLEAN";
+  if (exp instanceof Expression.Unary || exp instanceof Expression.Binary)
+    return BOOLEAN_OPERATORS.has(exp.operator);
+  return false;
+}
+
 export function reduce(exp: Expression): Expression {
   if (exp instanceof Expression.Literal) return exp;
 
@@ -195,6 +222,15 @@ export function reduce(exp: Expression): Expression {
         return new Expression.Literal(Math.round(m) / d);
       }
     }
+  } else if (exp instanceof Expression.Cast) {
+    if (exp.operand instanceof Expression.Literal) {
+      const v = exp.operand.value;
+      if (v == null) return exp.operand;
+      if (exp.type === "NUMBER") return new Expression.Literal(toNumber(v));
+      if (exp.type === "STRING") return new Expression.Literal(toString(v));
+      return new Expression.Literal(!!v);
+    }
+    if (exp.type === "BOOLEAN" && isBoolean(exp.operand)) return exp.operand;
   } else if (exp instanceof Expression.Conditional) {
     if (exp.condition instanceof Expression.Literal) {
       if (exp.condition.value) return exp.then;

@@ -257,6 +257,29 @@ export namespace Expression {
     }
   }
 
+  export class Cast extends Expression {
+    constructor(
+      public readonly operand: Expression,
+      public readonly type: "BOOLEAN" | "NUMBER" | "STRING",
+    ) {
+      super();
+    }
+
+    map(fn: (e: Expression, i: number) => Expression): Cast {
+      const operand = fn(this.operand, 0);
+      if (operand === this.operand) return this;
+      return new Cast(operand, this.type);
+    }
+
+    async mapAsync(
+      fn: (e: Expression, i: number) => Promise<Expression>,
+    ): Promise<Cast> {
+      const operand = await fn(this.operand, 0);
+      if (operand === this.operand) return this;
+      return new Cast(operand, this.type);
+    }
+  }
+
   export class Conditional extends Expression {
     constructor(
       public readonly condition: Expression,

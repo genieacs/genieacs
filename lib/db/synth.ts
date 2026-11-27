@@ -14,7 +14,23 @@ import normalize from "../common/expression/normalize.ts";
 
 type Minterm = number[];
 
+// The field types a query can drop each cast for, as it changes nothing
+// compared: a date is already its timestamp, and TRUE already compares as 1
+const CAST_TYPES = {
+  BOOLEAN: ["bool"],
+  NUMBER: ["bool", "number", "date"],
+  STRING: ["string"],
+};
+
 function getParam(exp: Expression, collection: string): string {
+  if (exp instanceof Expression.Cast) {
+    const p = getParam(exp.operand, collection);
+    const types = CAST_TYPES[exp.type];
+    if (!getTypes(p, collection).every((t) => types.includes(t)))
+      throw new Error("Invalid query expression");
+    return p;
+  }
+
   if (!(exp instanceof Expression.Parameter))
     throw new Error("Left-hand operand must be a parameter");
 
