@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert";
 import Expression from "../lib/common/expression.ts";
+import normalize from "../lib/common/expression/normalize.ts";
 
 void test("parse CAST", () => {
   const cases = [
@@ -39,4 +40,15 @@ void test("evaluate CAST", () => {
   ];
   for (const [input, output] of cases)
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
+});
+
+void test("normalize arithmetic in comparisons", () => {
+  const cases = [
+    ["x + 1 = 5", "CAST(x AS NUMBER) = 4"],
+    ["x * 1", "CAST(x AS NUMBER)"],
+    ["x + 1 > y", "x + 1 > y"],
+    ["5 < x", "x > 5"],
+  ];
+  for (const [input, output] of cases)
+    assert.strictEqual(normalize(Expression.parse(input)).toString(), output);
 });

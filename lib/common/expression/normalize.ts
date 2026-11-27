@@ -1,5 +1,5 @@
 import Expression from "../expression.ts";
-import { reduce } from "./evaluate.ts";
+import { reduce, toNumber } from "./evaluate.ts";
 
 class Indeterminates {
   declare public map: Map<Expression, number>;
@@ -271,6 +271,9 @@ class Polynomial extends Expression {
     }
 
     if (!add.length) return new Expression.Literal(0);
+    // The arithmetic is gone, but not its conversion to a number
+    if (add.length === 1 && this.terms[0].indeterminates.map.has(add[0]))
+      return new Expression.Cast(add[0], "NUMBER");
     let addResult = add[add.length - 1];
     for (let i = add.length - 2; i >= 0; --i)
       addResult = new Expression.Binary("+", add[i], addResult);
@@ -298,10 +301,7 @@ function toPolynomial(e: Expression): Polynomial | null {
   if (e instanceof Polynomial) return e;
   if (e instanceof Expression.Literal) {
     if (e.value == null) return null;
-    if (typeof e.value === "number") return Polynomial.fromConstant(e.value);
-    if (typeof e.value === "string")
-      return Polynomial.fromConstant(parseFloat(e.value) || 0);
-    if (typeof e.value === "boolean") return Polynomial.fromConstant(+e.value);
+    return Polynomial.fromConstant(toNumber(e.value));
   }
   return Polynomial.fromIndeterminate(e);
 }
@@ -385,6 +385,9 @@ function normalizeCallback(exp: Expression): Expression {
     return res;
   }
 
+  if (exp instanceof Expression.Cast && exp.type === "NUMBER")
+    return toPolynomial(exp.operand) ?? new Expression.Literal(null);
+
   if (exp instanceof Expression.Binary) {
     if (["+", "-", "*", "/"].includes(exp.operator)) {
       const lhs = toPolynomial(exp.left);
@@ -398,24 +401,30 @@ function normalizeCallback(exp: Expression): Expression {
       let lhs: Polynomial | undefined;
       let rhs: Polynomial | undefined;
 
+      // Booleans compare as 0 and 1
       if (exp.left instanceof Polynomial) lhs = exp.left;
       else if (exp.left instanceof Expression.Literal) {
         if (exp.left.value == null) return exp.left;
-        else if (typeof exp.left.value === "number")
-          lhs = Polynomial.fromConstant(exp.left.value);
+        else if (typeof exp.left.value !== "string")
+          lhs = Polynomial.fromConstant(+exp.left.value);
       }
 
       if (exp.right instanceof Polynomial) rhs = exp.right;
       else if (exp.right instanceof Expression.Literal) {
         if (exp.right.value == null) return exp.right;
-        else if (typeof exp.right.value === "number")
-          rhs = Polynomial.fromConstant(exp.right.value);
+        else if (typeof exp.right.value !== "string")
+          rhs = Polynomial.fromConstant(+exp.right.value);
       }
 
-      if (lhs || rhs) {
-        if (!lhs) lhs = Polynomial.fromIndeterminate(exp.left);
-        if (!rhs) rhs = Polynomial.fromIndeterminate(exp.right);
-
+      // Rearranging converts both sides to numbers, so they must be already
+      if (!lhs || !rhs) {
+        if (exp.left instanceof Expression.Literal)
+          exp = new Expression.Binary(
+            SWAPPED_OPS[exp.operator],
+            exp.right,
+            exp.left,
+          );
+      } else {
         lhs = lhs.subtract(rhs);
         rhs = lhs.constant().negation();
         lhs = lhs.add(rhs);

@@ -146,6 +146,10 @@ void test("toMongoQuery", async () => {
       "CAST(Events.Inform AS NUMBER) > 1657844103524",
       { _lastInform: { $gt: { $date: "2022-07-15T00:15:03.524Z" } } },
     ],
+    [
+      "Events.Inform + 300000 > 1657844403524",
+      { _lastInform: { $gt: { $date: "2022-07-15T00:15:03.524Z" } } },
+    ],
   ];
 
   for (const [expStr, expect] of queries) {
@@ -160,6 +164,7 @@ void test("toMongoQuery", async () => {
     ["Param1 LIKE Param2", "Right-hand operand of 'LIKE' must be a string"],
     ["NOW() = 1", "Left-hand operand must be a parameter"],
     ["CAST(Param1 AS NUMBER) > 4", "Invalid query expression"],
+    ["Param1 + 1 > 5", "Invalid query expression"],
   ];
 
   for (const [expStr, err] of failQueries) {

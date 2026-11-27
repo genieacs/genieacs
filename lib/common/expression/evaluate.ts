@@ -11,7 +11,7 @@ function compare(
   return a > b ? 1 : a < b ? -1 : 0;
 }
 
-function toNumber(a: boolean | number | string): number {
+export function toNumber(a: boolean | number | string): number {
   switch (typeof a) {
     case "number":
       return a;
