@@ -52,6 +52,7 @@ void test("normalize arithmetic in comparisons", () => {
     ["x + 1 > y", "x + 1 > y"],
     ["5 < x", "x > 5"],
     ["x * -0.5 > 1", "CAST(x AS NUMBER) < -2"],
+    ["1 < x * -0.5", "CAST(x AS NUMBER) < -2"],
     ["x / 0 = 1", "NULL"],
     ["1 / x > 2", "1 / x > 2"],
     ["x / (y + 1) = 2", "1 / (y + 1) * x = 2"],

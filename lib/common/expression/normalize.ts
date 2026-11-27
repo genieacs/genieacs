@@ -459,7 +459,7 @@ function normalizeCallback(exp: Expression): Expression {
         const n = lhs.terms[0].coefficientNumerator;
         const d = lhs.terms[0].coefficientDenominator;
 
-        if (n < 0n || d < 0n) flipOp *= -1;
+        if (n < 0n !== d < 0n) flipOp *= -1;
 
         const reciprocal = new Polynomial([
           {
