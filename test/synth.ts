@@ -76,6 +76,7 @@ void test("minimize", async () => {
   cases.push("(string + decimal) = NULL");
   cases.push("COALESCE(string, decimal) = 0");
   cases.push("decimal >= string");
+  cases.push("1 / decimal > 1 OR NOT 1 / decimal > 1");
   cases.push("string % decimal > 1 OR NOT string % decimal > 1");
 
   for (const [s1, s2, s3, op1, op2] of getPermutations(

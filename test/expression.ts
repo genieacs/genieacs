@@ -53,6 +53,7 @@ void test("normalize arithmetic in comparisons", () => {
     ["5 < x", "x > 5"],
     ["x * -0.5 > 1", "CAST(x AS NUMBER) < -2"],
     ["x / 0 = 1", "NULL"],
+    ["1 / x > 2", "1 / x > 2"],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(normalize(Expression.parse(input)).toString(), output);

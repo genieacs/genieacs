@@ -469,18 +469,6 @@ function normalizeCallback(exp: Expression): Expression {
         lhs = lhs.multiply(reciprocal);
         rhs = rhs.multiply(reciprocal);
 
-        const keys = lhs.terms[0].indeterminates.sortedKeys;
-        let invert = lhs.terms[0].indeterminates.map.get(keys[0])! < 0 ? -1 : 0;
-
-        for (const t of lhs.terms)
-          for (const v of t.indeterminates.map.values()) invert += v;
-
-        if (invert < 0) {
-          flipOp *= -1;
-          lhs = lhs.reciprocal();
-          rhs = rhs.reciprocal();
-        }
-
         if (flipOp > 0) exp = new Expression.Binary(exp.operator, lhs, rhs);
         else exp = new Expression.Binary(SWAPPED_OPS[exp.operator], lhs, rhs);
       }
