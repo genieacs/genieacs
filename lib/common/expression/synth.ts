@@ -1,6 +1,7 @@
 import { espresso, complement, tautology } from "espresso-iisojs";
 import Expression from "../expression.ts";
 import { likeMatches, parseLikePattern } from "./parser.ts";
+import { reduce } from "./evaluate.ts";
 import normalize from "./normalize.ts";
 
 type Minterm = number[];
@@ -394,10 +395,12 @@ export namespace Clause {
         if (c.when.length === 1 && !c.when[0].length) {
           res = c.then;
         } else {
-          res = new Expression.Conditional(
-            context.toExpression(c.when),
-            c.then,
-            res,
+          res = reduce(
+            new Expression.Conditional(
+              context.toExpression(c.when),
+              c.then,
+              res,
+            ),
           );
         }
       }

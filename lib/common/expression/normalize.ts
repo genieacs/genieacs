@@ -379,7 +379,7 @@ function normalizeCallback(exp: Expression): Expression {
       );
 
       if (!(condition instanceof Expression.Literal))
-        res = new Expression.Conditional(condition, e, res);
+        res = reduce(new Expression.Conditional(condition, e, res));
       else if (condition.value) res = e;
     }
     return res;

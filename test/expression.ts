@@ -37,6 +37,9 @@ void test("evaluate CAST", () => {
       "CASE WHEN c THEN a = 1 END",
     ],
     ["CAST(a AS BOOLEAN)", "CAST(a AS BOOLEAN)"],
+    ["TRUE AND a", "CAST(a AS BOOLEAN)"],
+    ["NOT NOT a", "CAST(a AS BOOLEAN)"],
+    ["TRUE AND a AND b", "a AND b"],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);

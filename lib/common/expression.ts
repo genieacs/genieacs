@@ -4,7 +4,7 @@ import {
   stringifyExpression,
 } from "./expression/parser.ts";
 import Path from "./path.ts";
-import { reduce } from "./expression/evaluate.ts";
+import { isBoolean, reduce } from "./expression/evaluate.ts";
 
 export type Value = string | number | boolean | null;
 
@@ -48,6 +48,9 @@ export abstract class Expression {
       const e = stack.pop()!;
       if (e instanceof Expression.Binary && e.operator === "AND")
         stack.push(e.right, e.left);
+      // AND converts its operands anyway
+      else if (e instanceof Expression.Cast && e.type === "BOOLEAN")
+        stack.push(e.operand);
       else operands.push(e);
     }
 
@@ -75,6 +78,8 @@ export abstract class Expression {
         new Expression.Literal(null),
         result,
       );
+    else if (!isBoolean(result))
+      result = new Expression.Cast(result, "BOOLEAN");
     return result;
   }
 
@@ -86,6 +91,9 @@ export abstract class Expression {
       const e = stack.pop()!;
       if (e instanceof Expression.Binary && e.operator === "OR")
         stack.push(e.right, e.left);
+      // OR converts its operands anyway
+      else if (e instanceof Expression.Cast && e.type === "BOOLEAN")
+        stack.push(e.operand);
       else operands.push(e);
     }
 
@@ -113,6 +121,8 @@ export abstract class Expression {
         new Expression.Literal(null),
         result,
       );
+    else if (!isBoolean(result))
+      result = new Expression.Cast(result, "BOOLEAN");
     return result;
   }
 }

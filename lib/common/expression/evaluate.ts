@@ -49,7 +49,7 @@ const BOOLEAN_OPERATORS = new Set([
   "NOT LIKE",
 ]);
 
-function isBoolean(exp: Expression): boolean {
+export function isBoolean(exp: Expression): boolean {
   if (exp instanceof Expression.Literal)
     return exp.value == null || typeof exp.value === "boolean";
   if (exp instanceof Expression.Conditional)
@@ -69,7 +69,15 @@ export function reduce(exp: Expression): Expression {
         if (exp.operand.value == null) return exp.operand;
         return new Expression.Literal(!exp.operand.value);
       } else if (exp.operand instanceof Expression.Unary) {
-        if (exp.operand.operator === "NOT") return exp.operand.operand;
+        if (exp.operand.operator === "NOT") {
+          const e = exp.operand.operand;
+          return isBoolean(e) ? e : new Expression.Cast(e, "BOOLEAN");
+        }
+      } else if (
+        exp.operand instanceof Expression.Cast &&
+        exp.operand.type === "BOOLEAN"
+      ) {
+        return new Expression.Unary("NOT", exp.operand.operand);
       }
     } else if (exp.operator === "IS NULL") {
       if (exp.operand instanceof Expression.Literal) {
@@ -235,6 +243,15 @@ export function reduce(exp: Expression): Expression {
     if (exp.condition instanceof Expression.Literal) {
       if (exp.condition.value) return exp.then;
       return exp.otherwise;
+    } else if (
+      exp.condition instanceof Expression.Cast &&
+      exp.condition.type === "BOOLEAN"
+    ) {
+      return new Expression.Conditional(
+        exp.condition.operand,
+        exp.then,
+        exp.otherwise,
+      );
     }
   }
 
