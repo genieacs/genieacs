@@ -160,12 +160,12 @@ class Polynomial extends Expression {
   public static fromConstant(constant: number): Polynomial {
     const [int, frac] = Math.abs(constant).toString(2).split(".", 2);
     let numerator = BigInt("0b" + int);
-    if (constant < 0) numerator = numerator / -1n;
     let denominator = 1n;
     if (frac) {
       denominator = 2n ** BigInt(frac.length);
       numerator = numerator * denominator + BigInt("0b" + frac);
     }
+    if (constant < 0) numerator = -numerator;
 
     const terms = [
       {

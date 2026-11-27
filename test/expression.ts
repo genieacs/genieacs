@@ -51,6 +51,7 @@ void test("normalize arithmetic in comparisons", () => {
     ["x * 1", "CAST(x AS NUMBER)"],
     ["x + 1 > y", "x + 1 > y"],
     ["5 < x", "x > 5"],
+    ["x * -0.5 > 1", "CAST(x AS NUMBER) < -2"],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(normalize(Expression.parse(input)).toString(), output);
