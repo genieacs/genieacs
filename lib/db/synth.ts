@@ -11,6 +11,7 @@ import {
   Clause,
 } from "../common/expression/synth.ts";
 import normalize from "../common/expression/normalize.ts";
+import { compare } from "../common/expression/evaluate.ts";
 
 type Minterm = number[];
 
@@ -300,6 +301,15 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
 
       let rhs = exp.right.value;
       if (typeof rhs === "boolean") rhs = +rhs;
+      // A fraction between two floats is above or below the nearest one's
+      // value, so no stored number equals it
+      const side =
+        exp.right instanceof Expression.Fraction
+          ? compare(
+              exp.right,
+              Expression.Fraction.from(new Expression.Literal(rhs)),
+            )
+          : 0;
 
       if (
         param.startsWith("Tags.") &&
@@ -308,12 +318,12 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       ) {
         const t = decodeTag(param.slice(5));
         const c = new MongoClauseArray("_tags", t);
-        if (typeof rhs === "string") rhs = 2;
+        if (typeof rhs === "string" || side) rhs = 2;
         if ((rhs === 1) !== truthy) return [];
         return [[(this.getVar(c) << 1) ^ 1]];
       }
 
-      const op: "$gt" | "$lt" | "$eq" | "$gte" | "$lte" =
+      let op: "$gt" | "$lt" | "$eq" | "$gte" | "$lte" =
         exp.operator === "="
           ? "$eq"
           : exp.operator === ">"
@@ -323,6 +333,15 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
             : truthy
               ? "$lt"
               : "$gte";
+
+      if (side && op === "$eq") {
+        if (truthy) return [];
+        const c = new MongoClauseCompare(param, "$eq", null, "");
+        return [[this.getVar(c) << 1]];
+      }
+      // At the nearest float, x > c holds if c is below it, x < c if above
+      if (side < 0) op = op === "$gt" ? "$gte" : op === "$lte" ? "$lt" : op;
+      if (side > 0) op = op === "$lt" ? "$lte" : op === "$gte" ? "$gt" : op;
 
       const possibleTypes = new Set(getTypes(param, this.collection));
       const clauses: MongoClause[] = [];
