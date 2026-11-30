@@ -162,6 +162,19 @@ void test("toMongoQuery", async () => {
       },
     ],
     ["Tags.tag1 = 1 + 1e-20", false],
+    [
+      "Events.Inform >= 1657844103524.5",
+      { _lastInform: { $gt: { $date: "2022-07-15T00:15:03.524Z" } } },
+    ],
+    ["Events.Inform = 1657844103524.5", false],
+    [
+      "Events.Inform < 1e20",
+      {
+        _lastInform: {
+          $lte: { $date: { $numberLong: "8640000000000000" } },
+        },
+      },
+    ],
   ];
 
   for (const [expStr, expect] of queries) {

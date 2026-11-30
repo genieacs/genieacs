@@ -177,10 +177,33 @@ class MongoClauseArray extends MongoClause {
   }
 }
 
+type CompareOp = "$eq" | "$gt" | "$lt" | "$gte" | "$lte";
+
+// The operator to use against a bound for a constant below it (side < 0) or
+// above it (side > 0), when no stored value lies between the two
+function shiftOp(op: CompareOp, side: number): CompareOp {
+  if (side < 0) return op === "$gt" ? "$gte" : op === "$lte" ? "$lt" : op;
+  if (side > 0) return op === "$lt" ? "$lte" : op === "$gte" ? "$gt" : op;
+  return op;
+}
+
+// The operator and bound that compare stored whole numbers from min to max
+// with c as op does, or null if none can equal c
+function wholeBound(
+  op: CompareOp,
+  c: number,
+  min: number,
+  max: number,
+): [CompareOp, number] | null {
+  const d = Math.min(Math.max(Math.floor(c), min), max);
+  const o = shiftOp(op, Math.sign(c - d));
+  return o !== "$eq" || d === c ? [o, d] : null;
+}
+
 class MongoClauseCompare<T> extends MongoClause {
   constructor(
     public readonly parameter: string,
-    public readonly op: "$eq" | "$gt" | "$lt" | "$gte" | "$lte",
+    public readonly op: CompareOp,
     public readonly value: T,
     public readonly type: "" | "bool" | "number" | "string" | "date" | "oid",
   ) {
@@ -323,7 +346,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         return [[(this.getVar(c) << 1) ^ 1]];
       }
 
-      let op: "$gt" | "$lt" | "$eq" | "$gte" | "$lte" =
+      let op: CompareOp =
         exp.operator === "="
           ? "$eq"
           : exp.operator === ">"
@@ -339,9 +362,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         const c = new MongoClauseCompare(param, "$eq", null, "");
         return [[this.getVar(c) << 1]];
       }
-      // At the nearest float, x > c holds if c is below it, x < c if above
-      if (side < 0) op = op === "$gt" ? "$gte" : op === "$lte" ? "$lt" : op;
-      if (side > 0) op = op === "$lt" ? "$lte" : op === "$gte" ? "$gt" : op;
+      op = shiftOp(op, side);
 
       const possibleTypes = new Set(getTypes(param, this.collection));
       const clauses: MongoClause[] = [];
@@ -350,8 +371,12 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         if (possibleTypes.has("number"))
           clauses.push(new MongoClauseCompare(param, op, rhs, "number"));
 
-        if (possibleTypes.has("date"))
-          clauses.push(new MongoClauseCompare(param, op, rhs, "date"));
+        // Dates are whole milliseconds in the Date range
+        if (possibleTypes.has("date")) {
+          const b = wholeBound(op, rhs, -8.64e15, 8.64e15);
+          if (b)
+            clauses.push(new MongoClauseCompare(param, b[0], b[1], "date"));
+        }
         if (possibleTypes.has("bool") && (rhs === 0 || rhs === 1))
           clauses.push(new MongoClauseCompare(param, op, !!rhs, "bool"));
       } else if (typeof rhs === "string") {
