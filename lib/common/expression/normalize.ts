@@ -1,5 +1,5 @@
 import Expression from "../expression.ts";
-import { reduce, toNumber } from "./evaluate.ts";
+import { reduce, reduced } from "./evaluate.ts";
 
 class Indeterminates {
   declare public map: Map<Expression, number>;
@@ -85,15 +85,6 @@ interface Term {
   coefficientDenominator: bigint;
 }
 
-function findGcd(a: bigint, b: bigint): bigint {
-  while (b !== 0n) {
-    const t = b;
-    b = a % b;
-    a = t;
-  }
-  return a;
-}
-
 class Polynomial extends Expression {
   declare public terms: Term[];
 
@@ -128,12 +119,12 @@ class Polynomial extends Expression {
         const denominator =
           t1.coefficientDenominator * t2.coefficientDenominator;
 
-        const gcd = findGcd(numerator, denominator);
+        const [n, d] = reduced(numerator, denominator);
 
         ts[i] = {
           indeterminates: t2.indeterminates,
-          coefficientNumerator: numerator / gcd,
-          coefficientDenominator: denominator / gcd,
+          coefficientNumerator: n,
+          coefficientDenominator: d,
         };
         ts[i - 1] = {
           indeterminates: t1.indeterminates,
@@ -157,16 +148,8 @@ class Polynomial extends Expression {
     return new Polynomial(terms);
   }
 
-  public static fromConstant(constant: number): Polynomial {
-    const [int, frac] = Math.abs(constant).toString(2).split(".", 2);
-    let numerator = BigInt("0b" + int);
-    let denominator = 1n;
-    if (frac) {
-      denominator = 2n ** BigInt(frac.length);
-      numerator = numerator * denominator + BigInt("0b" + frac);
-    }
-    if (constant < 0) numerator = -numerator;
-
+  public static fromConstant(constant: Expression.Literal): Polynomial {
+    const { numerator, denominator } = Expression.Fraction.from(constant);
     const terms = [
       {
         indeterminates: new Indeterminates(),
@@ -223,15 +206,15 @@ class Polynomial extends Expression {
         const numerator = t1.coefficientNumerator * t2.coefficientNumerator;
         const denominator =
           t1.coefficientDenominator * t2.coefficientDenominator;
-        const gcd = findGcd(numerator, denominator);
+        const [n, d] = reduced(numerator, denominator);
 
         terms.push({
           indeterminates: Indeterminates.multiply(
             t1.indeterminates,
             t2.indeterminates,
           ),
-          coefficientNumerator: numerator / gcd,
-          coefficientDenominator: denominator / gcd,
+          coefficientNumerator: n,
+          coefficientDenominator: d,
         });
       }
     }
@@ -246,8 +229,10 @@ class Polynomial extends Expression {
   public toExpression(): Expression {
     const add: Expression[] = [];
     for (const t of this.terms) {
-      const coefficient =
-        Number(t.coefficientNumerator) / Number(t.coefficientDenominator);
+      const coefficient = new Expression.Fraction(
+        t.coefficientNumerator,
+        t.coefficientDenominator,
+      );
 
       const mul: Expression[] = [];
       if (t.indeterminates.sortedKeys.length) {
@@ -262,14 +247,15 @@ class Polynomial extends Expression {
           }
         }
 
-        if (coefficient !== 1) mul.push(new Expression.Literal(coefficient));
+        if (coefficient.numerator !== coefficient.denominator)
+          mul.push(coefficient);
 
         let mulResult = mul[mul.length - 1];
         for (let i = mul.length - 2; i >= 0; --i)
           mulResult = new Expression.Binary("*", mul[i], mulResult);
         add.push(mulResult);
       } else {
-        add.push(new Expression.Literal(coefficient));
+        add.push(coefficient);
       }
     }
 
@@ -304,7 +290,7 @@ function toPolynomial(e: Expression): Polynomial | null {
   if (e instanceof Polynomial) return e;
   if (e instanceof Expression.Literal) {
     if (e.value == null) return null;
-    return Polynomial.fromConstant(toNumber(e.value));
+    return Polynomial.fromConstant(e);
   }
   return Polynomial.fromIndeterminate(e);
 }
@@ -413,14 +399,14 @@ function normalizeCallback(exp: Expression): Expression {
       else if (exp.left instanceof Expression.Literal) {
         if (exp.left.value == null) return exp.left;
         else if (typeof exp.left.value !== "string")
-          lhs = Polynomial.fromConstant(+exp.left.value);
+          lhs = Polynomial.fromConstant(exp.left);
       }
 
       if (exp.right instanceof Polynomial) rhs = exp.right;
       else if (exp.right instanceof Expression.Literal) {
         if (exp.right.value == null) return exp.right;
         else if (typeof exp.right.value !== "string")
-          rhs = Polynomial.fromConstant(+exp.right.value);
+          rhs = Polynomial.fromConstant(exp.right);
       }
 
       // Rearranging converts both sides to numbers, so they must be already
@@ -437,21 +423,13 @@ function normalizeCallback(exp: Expression): Expression {
         lhs = lhs.add(rhs);
 
         if (!lhs.terms.length) {
-          const l = lhs.toExpression() as Expression.Literal;
-          const r = rhs.toExpression() as Expression.Literal;
-          const lv = l.value as number;
-          const rv = r.value as number;
-
-          if (exp.operator === "=") return new Expression.Literal(lv === rv);
-          else if (exp.operator === "<>")
-            return new Expression.Literal(lv !== rv);
-          else if (exp.operator === ">") return new Expression.Literal(lv > rv);
-          else if (exp.operator === ">=")
-            return new Expression.Literal(lv >= rv);
-          else if (exp.operator === "<") return new Expression.Literal(lv < rv);
-          else if (exp.operator === "<=")
-            return new Expression.Literal(lv <= rv);
-          else throw new Error("Invalid operator");
+          return reduce(
+            new Expression.Binary(
+              exp.operator,
+              lhs.toExpression(),
+              rhs.toExpression(),
+            ),
+          );
         }
 
         let flipOp = 1;

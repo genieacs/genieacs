@@ -1,5 +1,6 @@
 import { filters } from "./config.ts";
 import Expression from "../lib/common/expression.ts";
+import { clamp } from "../lib/common/expression/evaluate.ts";
 import { encodeTag } from "../lib/util.ts";
 import Path from "../lib/common/path.ts";
 
@@ -135,7 +136,7 @@ function queryNumber(param: Expression, value: string): Expression | null {
   const v = parseInt(value);
   if (v !== +value) return null;
 
-  return new Expression.Binary(op, param, new Expression.Literal(v));
+  return new Expression.Binary(op, param, new Expression.Literal(clamp(v)));
 }
 
 function queryTimestamp(param: Expression, value: string): Expression | null {
@@ -151,7 +152,7 @@ function queryTimestamp(param: Expression, value: string): Expression | null {
   let v = parseInt(value);
   if (v !== +value) v = Date.parse(value);
   if (isNaN(v)) return null;
-  return new Expression.Binary(op, param, new Expression.Literal(v));
+  return new Expression.Binary(op, param, new Expression.Literal(clamp(v)));
 }
 
 function queryString(param: Expression, value: string): Expression {

@@ -45,6 +45,31 @@ void test("evaluate CAST", () => {
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
 });
 
+void test("evaluate arithmetic exactly", () => {
+  const cases = [
+    ["0.1 + 0.2", "0.3"],
+    ["1 / 49 * 49", "1"],
+    ["9007199254740992 + 1 - 9007199254740992", "1"],
+    ["1 / 3 > 0.3333333333333333", "TRUE"],
+    ["CAST(1 / 3 AS STRING)", '"0.3333333333333333"'],
+  ];
+  for (const [input, output] of cases)
+    assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
+});
+
+void test("evaluate numbers out of range", () => {
+  const cases = [
+    ["1e308 * 10", "1.7976931348623157e+308"],
+    ["1e308 * 10 > 1.7976931348623157e308", "TRUE"],
+    ["CAST('Infinity' AS NUMBER)", "1.7976931348623157e+308"],
+    ["ROUND(1e300, 10)", "1e+300"],
+    ["ROUND(1, -400)", "0"],
+    ["1e400", "1.7976931348623157e+308"],
+  ];
+  for (const [input, output] of cases)
+    assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
+});
+
 void test("normalize arithmetic in comparisons", () => {
   const cases = [
     ["x + 1 = 5", "CAST(x AS NUMBER) = 4"],
@@ -56,6 +81,8 @@ void test("normalize arithmetic in comparisons", () => {
     ["x / 0 = 1", "NULL"],
     ["1 / x > 2", "1 / x > 2"],
     ["x / (y + 1) = 2", "1 / (y + 1) * x = 2"],
+    ["x * 1e300 * 1e300", "x * 1.7976931348623157e+308"],
+    ["x * 0.1 + x * 0.2 > 0.3", "CAST(x AS NUMBER) > 1"],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(normalize(Expression.parse(input)).toString(), output);

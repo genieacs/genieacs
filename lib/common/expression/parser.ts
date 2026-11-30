@@ -1,5 +1,6 @@
 import Path from "../path.ts";
 import Expression from "../expression.ts";
+import { clamp } from "./evaluate.ts";
 
 export class Cursor {
   input: string;
@@ -248,7 +249,7 @@ export function parseExpression(cursor: Cursor, presedence = 0): Expression {
     else if (/^false$/i.test(token)) lhs = new Expression.Literal(false);
     else if (/^null$/i.test(token)) lhs = new Expression.Literal(null);
     else if (/^-?(0|[1-9][0-9]*)([.][0-9]+)?([eE][+-]?[0-9]+)?$/.test(token))
-      lhs = new Expression.Literal(Number(token));
+      lhs = new Expression.Literal(clamp(Number(token)));
     else if (/^not$/i.test(token)) {
       lhs = new Expression.Unary(
         "NOT",

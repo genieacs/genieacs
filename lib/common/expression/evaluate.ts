@@ -1,14 +1,50 @@
 import Expression from "../expression.ts";
 import { checkLikeEscape, likeMatches } from "./parser.ts";
 
-function compare(
-  a: boolean | number | string,
-  b: boolean | number | string,
-): number {
+function compare(l: Expression.Literal, r: Expression.Literal): number {
+  let a = l.value!;
+  let b = r.value!;
   if (typeof a === "boolean") a = +a;
   if (typeof b === "boolean") b = +b;
   if (typeof a !== typeof b) return typeof a === "string" ? 1 : -1;
+  // Rounding keeps the order, so only a fraction equal as a float can differ
+  if (
+    a === b &&
+    (l instanceof Expression.Fraction || r instanceof Expression.Fraction)
+  ) {
+    const x = Expression.Fraction.from(l);
+    const y = Expression.Fraction.from(r);
+    const [p, q] = [x.numerator * y.denominator, y.numerator * x.denominator];
+    return p > q ? 1 : p < q ? -1 : 0;
+  }
   return a > b ? 1 : a < b ? -1 : 0;
+}
+
+// A gcd takes quadratic time when both numbers are this large
+const MAX_GCD = 1n << 4096n;
+
+// In lowest terms, unless that's too slow, with a positive denominator
+export function reduced(n: bigint, d: bigint): [bigint, bigint] {
+  if (d < 0n) [n, d] = [-n, -d];
+  if ((n < 0n ? -n : n) >= MAX_GCD && d >= MAX_GCD) return [n, d];
+  let [a, b] = [n, d];
+  while (b) [a, b] = [b, a % b];
+  if (a < 0n) a = -a;
+  return [n / a, d / a];
+}
+
+// The nearest float, but overflow stops at the largest
+export function toFloat(n: bigint, d: bigint): number {
+  const a = n < 0n ? -n : n;
+  // A float's 53 bits and two or three more for Number() to round, but none
+  // below 2^-1076, two past the smallest float
+  const s = Math.min(55 + d.toString(2).length - a.toString(2).length, 1076);
+  const [x, y] = s > 0 ? [a << BigInt(s), d] : [a, d << BigInt(-s)];
+  // Any remainder sets the lowest bit, so what's just past a tie isn't one
+  const q = (x / y) | (x % y ? 1n : 0n);
+  // In two steps as 2^-s can be out of range when the result isn't
+  const h = s >> 1;
+  return clamp((n < 0n ? -1 : 1) * Number(q) * 2 ** -h * 2 ** (h - s));
 }
 
 export function toNumber(a: boolean | number | string): number {
@@ -18,8 +54,13 @@ export function toNumber(a: boolean | number | string): number {
     case "boolean":
       return +a;
     case "string":
-      return parseFloat(a) || 0;
+      return clamp(parseFloat(a) || 0);
   }
+}
+
+// Infinity isn't a value, so overflow stops at the largest number
+export function clamp(n: number): number {
+  return Math.min(Math.max(n, -Number.MAX_VALUE), Number.MAX_VALUE);
 }
 
 function toString(a: boolean | number | string): string {
@@ -102,7 +143,7 @@ export function reduce(exp: Expression): Expression {
         exp.left instanceof Expression.Literal &&
         exp.right instanceof Expression.Literal
       ) {
-        const c = compare(exp.left.value!, exp.right.value!);
+        const c = compare(exp.left, exp.right);
         switch (exp.operator) {
           case "=":
             return new Expression.Literal(c === 0);
@@ -127,18 +168,22 @@ export function reduce(exp: Expression): Expression {
         exp.left instanceof Expression.Literal &&
         exp.right instanceof Expression.Literal
       ) {
-        const a = toNumber(exp.left.value!);
-        const b = toNumber(exp.right.value!);
+        const { numerator: n1, denominator: d1 } = Expression.Fraction.from(
+          exp.left,
+        );
+        const { numerator: n2, denominator: d2 } = Expression.Fraction.from(
+          exp.right,
+        );
         switch (exp.operator) {
           case "+":
-            return new Expression.Literal(a + b);
+            return new Expression.Fraction(n1 * d2 + n2 * d1, d1 * d2);
           case "-":
-            return new Expression.Literal(a - b);
+            return new Expression.Fraction(n1 * d2 - n2 * d1, d1 * d2);
           case "*":
-            return new Expression.Literal(a * b);
+            return new Expression.Fraction(n1 * n2, d1 * d2);
           case "/":
-            if (b === 0) return new Expression.Literal(null);
-            return new Expression.Literal(a / b);
+            if (!n2) return new Expression.Literal(null);
+            return new Expression.Fraction(n1 * d2, d1 * n2);
         }
       }
     } else if (exp.operator === "%") {
@@ -228,14 +273,21 @@ export function reduce(exp: Expression): Expression {
         const n = toNumber(exp.args[0].value);
         const d = 10 ** p;
         const m = n * d * (1 + Number.EPSILON);
-        return new Expression.Literal(Math.round(m) / d);
+        // Too large to have digits at that precision
+        if (!Number.isFinite(m)) return new Expression.Literal(n);
+        if (!d) return new Expression.Literal(0);
+        return new Expression.Literal(clamp(Math.round(m) / d));
       }
     }
   } else if (exp instanceof Expression.Cast) {
     if (exp.operand instanceof Expression.Literal) {
       const v = exp.operand.value;
       if (v == null) return exp.operand;
-      if (exp.type === "NUMBER") return new Expression.Literal(toNumber(v));
+      if (exp.type === "NUMBER") {
+        // Already a number, and a fraction's value would be rounded
+        if (typeof v === "number") return exp.operand;
+        return new Expression.Literal(toNumber(v));
+      }
       if (exp.type === "STRING") return new Expression.Literal(toString(v));
       return new Expression.Literal(!!v);
     }

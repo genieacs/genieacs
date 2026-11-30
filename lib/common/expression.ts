@@ -4,7 +4,14 @@ import {
   stringifyExpression,
 } from "./expression/parser.ts";
 import Path from "./path.ts";
-import { isBoolean, reduce } from "./expression/evaluate.ts";
+import {
+  clamp,
+  isBoolean,
+  reduce,
+  reduced,
+  toFloat,
+  toNumber,
+} from "./expression/evaluate.ts";
 
 export type Value = string | number | boolean | null;
 
@@ -140,6 +147,37 @@ export namespace Expression {
 
     async mapAsync(): Promise<Literal> {
       return this;
+    }
+  }
+
+  // The exact result of arithmetic, its value the nearest float
+  export class Fraction extends Literal {
+    declare public readonly value: number;
+    public readonly numerator: bigint;
+    public readonly denominator: bigint;
+
+    constructor(numerator: bigint, denominator: bigint) {
+      const [n, d] = reduced(numerator, denominator);
+      super(toFloat(n, d));
+      this.numerator = n;
+      this.denominator = d;
+    }
+
+    // The exact value of a decimal such as 1.5e-7
+    static parse(s: string): Fraction {
+      const [, int, frac = "", exp = "0"] =
+        /^(-?\d+)(?:\.(\d+))?(?:e([+-]?\d+))?$/i.exec(s)!;
+      const e = Number(exp) - frac.length;
+      const n = BigInt(int + frac);
+      if (e < 0) return new Fraction(n, 10n ** BigInt(-e));
+      return new Fraction(n * 10n ** BigInt(e), 1n);
+    }
+
+    // A float stands for its shortest decimal, the one it prints as
+    static from(e: Literal): Fraction {
+      if (e instanceof Fraction) return e;
+      // Device data can hold Infinity
+      return Fraction.parse(clamp(toNumber(e.value!)).toString());
     }
   }
 
