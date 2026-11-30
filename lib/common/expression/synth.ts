@@ -375,9 +375,10 @@ export namespace Clause {
           minterms,
           cases.flatMap((c) => c.when),
         );
-        if (!minterms.length) continue;
-        cases.push({ when: minterms, then });
-        if (minterms.length === 1 && !minterms[0].length) break;
+        if (minterms.length) {
+          cases.push({ when: minterms, then });
+          if (minterms.length === 1 && !minterms[0].length) break;
+        }
         if (clause.otherwise instanceof Conditional) clause = clause.otherwise;
         else
           clause = new Conditional(
@@ -387,6 +388,7 @@ export namespace Clause {
           );
       }
       while (
+        cases.length &&
         cases[cases.length - 1].then instanceof Expression.Literal &&
         (cases[cases.length - 1].then as Expression.Literal).value == null
       )

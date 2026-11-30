@@ -103,6 +103,16 @@ void test("minimize", async () => {
     const res2 = await query(min);
     assert.strictEqual(setsEqual(res1, res2), true);
   }
+
+  const valueCases = [
+    ["CASE WHEN decimal = 1 AND decimal = 2 THEN string END", "NULL"],
+    [
+      "CASE WHEN decimal = 1 AND decimal = 2 THEN string ELSE decimal END",
+      "decimal",
+    ],
+  ];
+  for (const [input, output] of valueCases)
+    assert.strictEqual(minimize(Expression.parse(input)).toString(), output);
 });
 
 void test("unionDiff", async () => {
