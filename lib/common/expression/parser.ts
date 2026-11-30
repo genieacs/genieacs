@@ -314,6 +314,8 @@ export function parseExpression(cursor: Cursor, presedence = 0): Expression {
         cursor.step();
       }
       cursor.ascend();
+      if ((cursor.charCode as number) !== CHAR_CLOSE_PAREN)
+        throw new Error("Expected ')'");
       cursor.step();
       lhs = new Expression.FunctionCall(token, args);
     } else {

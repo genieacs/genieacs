@@ -22,6 +22,12 @@ void test("parse CAST", () => {
     assert.throws(() => Expression.parse(input), { message: err });
 });
 
+void test("parse function calls", () => {
+  assert.strictEqual(Expression.parse("F( a , b )").toString(), "F(a, b)");
+  for (const input of ["NOW(", "F(a b", "F(a]", "x > F(a"])
+    assert.throws(() => Expression.parse(input), { message: "Expected ')'" });
+});
+
 void test("evaluate CAST", () => {
   const cases = [
     ["CAST(TRUE AS STRING)", '"1"'],
