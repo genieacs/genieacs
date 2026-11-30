@@ -1,7 +1,7 @@
 import Expression from "../expression.ts";
 import { checkLikeEscape, likeMatches } from "./parser.ts";
 
-function compare(l: Expression.Literal, r: Expression.Literal): number {
+export function compare(l: Expression.Literal, r: Expression.Literal): number {
   let a = l.value!;
   let b = r.value!;
   if (typeof a === "boolean") a = +a;

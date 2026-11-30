@@ -1,7 +1,7 @@
 import { espresso, complement, tautology } from "espresso-iisojs";
 import Expression from "../expression.ts";
 import { likeMatches, parseLikePattern } from "./parser.ts";
-import { reduce } from "./evaluate.ts";
+import { compare as compareValues, reduce } from "./evaluate.ts";
 import normalize from "./normalize.ts";
 
 type Minterm = number[];
@@ -143,7 +143,7 @@ export abstract class Clause {
     }
   }
   toString(): string {
-    return this.expression().toString();
+    return this.expression().toString(true);
   }
 }
 
@@ -248,7 +248,7 @@ export namespace Clause {
     constructor(
       public lhs: Clause,
       public op: ">" | "<" | "=",
-      public rhs: boolean | number | string,
+      public rhs: Expression.Literal,
     ) {
       super();
     }
@@ -267,11 +267,7 @@ export namespace Clause {
       return true;
     }
     expression(): Expression {
-      return new Expression.Binary(
-        this.op,
-        this.lhs.expression(),
-        new Expression.Literal(this.rhs),
-      );
+      return new Expression.Binary(this.op, this.lhs.expression(), this.rhs);
     }
   }
 
@@ -368,7 +364,7 @@ export namespace Clause {
         const then = clause.then.expression();
         if (
           cases.length &&
-          then.toString() === cases[cases.length - 1].then.toString()
+          then.toString(true) === cases[cases.length - 1].then.toString(true)
         )
           minterms.push(...cases.pop()!.when);
         minterms = context.minimize(
@@ -446,7 +442,7 @@ export namespace Clause {
             res = new Compare(
               fromExpression(exp.left),
               op as ">" | "<" | "=",
-              exp.right.value as string | number | boolean,
+              exp.right,
             );
           }
         } else if (op === "LIKE" && typeof exp.right.value === "string") {
@@ -526,15 +522,11 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
     // Comparisons
     for (const [, clauses] of groupBy(comparisons, (c) => c.lhs.toString())) {
       const lhs = clauses[0].lhs;
-      const values = new Set(clauses.map((c) => c.rhs));
-      const valuesSorted = [...values].sort((a, b) => {
-        const ta = typeof a;
-        const tb = typeof b;
-        if (ta === tb) return a > b ? 1 : -1;
-        else if (ta === "string") return 1;
-        else if (tb === "string") return -1;
-        return +a - +b;
-      });
+      // Each value once, as a fraction can equal a float
+      const valuesSorted = clauses
+        .map((c) => c.rhs)
+        .sort(compareValues)
+        .filter((v, i, a) => !i || compareValues(a[i - 1], v));
 
       for (const [i, v] of valuesSorted.entries()) {
         const eq = this.getVar(new Clause.Compare(lhs, "=", v));
@@ -644,14 +636,15 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
         const likeVar = this.getVar(like);
 
         for (const compare of compareGroupAll.filter((c) => c.op === "=")) {
-          if (typeof compare.rhs !== "string") continue;
+          const rhs = compare.rhs.value;
+          if (typeof rhs !== "string") continue;
 
           const value =
             like.fn === "UPPER"
-              ? compare.rhs.toUpperCase()
+              ? rhs.toUpperCase()
               : like.fn === "LOWER"
-                ? compare.rhs.toLowerCase()
-                : compare.rhs;
+                ? rhs.toLowerCase()
+                : rhs;
 
           const matches = likeMatches(like.rhs, value, like.esc);
           const eqVar = this.getVar(compare);
@@ -672,9 +665,10 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
 
           // string < prefix means it can't match the pattern
           for (const compare of compareGroupAll.filter((c) => c.op === "<")) {
-            if (typeof compare.rhs !== "string") continue;
+            const rhs = compare.rhs.value;
+            if (typeof rhs !== "string") continue;
 
-            const value = like.fn ? compare.rhs.toLowerCase() : compare.rhs;
+            const value = like.fn ? rhs.toLowerCase() : rhs;
             const ltVar = this.getVar(compare);
 
             if (value <= prefix) {
@@ -686,9 +680,10 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
           // (string > prefix could still match, e.g., 'abcd' > 'abc' matches 'abc%')
           if (upperBound) {
             for (const compare of compareGroupAll.filter((c) => c.op === ">")) {
-              if (typeof compare.rhs !== "string") continue;
+              const rhs = compare.rhs.value;
+              if (typeof rhs !== "string") continue;
 
-              const value = like.fn ? compare.rhs.toLowerCase() : compare.rhs;
+              const value = like.fn ? rhs.toLowerCase() : rhs;
               const gtVar = this.getVar(compare);
 
               if (value >= upperBound) {

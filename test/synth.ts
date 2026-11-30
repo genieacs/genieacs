@@ -323,6 +323,13 @@ void test("areEquivalent", async () => {
     areEquivalent(Expression.parse("true"), Expression.parse("false")),
     false,
   );
+  assert.strictEqual(
+    areEquivalent(
+      Expression.parse("decimal * 3 >= 1"),
+      Expression.parse("CAST(decimal AS NUMBER) >= 0.3333333333333333"),
+    ),
+    false,
+  );
 
   // Nullable expression tests - these test sanitization
   // decimal > 0 implies decimal IS NOT NULL
