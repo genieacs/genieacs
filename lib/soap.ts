@@ -227,7 +227,7 @@ function parameterValueList(
       }
     } else if (valueType === "xsd:int" || valueType === "xsd:unsignedInt") {
       parsed = parseInt(value);
-      if (isNaN(parsed)) {
+      if (!Number.isFinite(parsed)) {
         warnings.push({
           message: "Missing or invalid XML node",
           element: "Value",

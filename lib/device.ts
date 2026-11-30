@@ -38,17 +38,17 @@ export function sanitizeParameterValue(
         break;
       case "xsd:int":
       case "xsd:unsignedInt":
-        if (typeof parameterValue[0] !== "number") {
+        if (!Number.isFinite(parameterValue[0])) {
           const i = parseInt(parameterValue[0] as string);
-          if (isNaN(i)) parameterValue[0] = "" + parameterValue[0];
+          if (!Number.isFinite(i)) parameterValue[0] = "" + parameterValue[0];
           else parameterValue[0] = i;
         }
         break;
       case "xsd:dateTime":
-        if (typeof parameterValue[0] !== "number") {
+        if (!Number.isFinite(parameterValue[0])) {
           // Don't use parseInt because it reads date string as a number
           let i = +parameterValue[0];
-          if (isNaN(i)) {
+          if (!Number.isFinite(i)) {
             i = Date.parse(parameterValue[0] as string);
             if (isNaN(i)) parameterValue[0] = "" + parameterValue[0];
             else parameterValue[0] = i;
