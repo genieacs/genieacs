@@ -505,52 +505,61 @@ export function parsePath(cur: Cursor): Path {
   return new Path(segments, colon);
 }
 
-export function stringifyExpression(exp: Expression, level = 0): string {
+export function stringifyExpression(
+  exp: Expression,
+  level = 0,
+  exact = false,
+): string {
+  const print = (e: Expression, l = 0): string =>
+    stringifyExpression(e, l, exact);
+
   function wrap(e: string, op: string): string {
     if (PRECEDENCE[op] <= level) return `(${e})`;
     else return e;
   }
 
   if (exp instanceof Expression.Literal) {
+    if (exact && exp instanceof Expression.Fraction) {
+      const f = Expression.Fraction.from(new Expression.Literal(exp.value));
+      if (f.numerator * exp.denominator !== exp.numerator * f.denominator)
+        return wrap(`${exp.numerator} / ${exp.denominator}`, "/");
+    }
     if (exp.value == null) return "NULL";
     if (exp.value === true) return "TRUE";
     if (exp.value === false) return "FALSE";
     return JSON.stringify(exp.value);
   } else if (exp instanceof Expression.Unary) {
     if (exp.operator === "NOT") {
-      return wrap(
-        `NOT ${stringifyExpression(exp.operand, PRECEDENCE[exp.operator])}`,
-        "NOT",
-      );
+      return wrap(`NOT ${print(exp.operand, PRECEDENCE[exp.operator])}`, "NOT");
     } else if (exp.operator === "IS NULL" || exp.operator === "IS NOT NULL") {
       return wrap(
-        `${stringifyExpression(exp.operand, PRECEDENCE[exp.operator])} ${exp.operator}`,
+        `${print(exp.operand, PRECEDENCE[exp.operator])} ${exp.operator}`,
         exp.operator,
       );
     }
   } else if (exp instanceof Expression.Binary) {
     const op = exp.operator;
     if (!(op in PRECEDENCE)) throw new Error("Invalid operator");
-    let str = `${stringifyExpression(exp.left, PRECEDENCE[op] - 1)} ${exp.operator} ${stringifyExpression(exp.right, PRECEDENCE[op])}`;
+    let str = `${print(exp.left, PRECEDENCE[op] - 1)} ${exp.operator} ${print(exp.right, PRECEDENCE[op])}`;
     if (exp instanceof Expression.Like && exp.escape)
-      str += ` ESCAPE ${stringifyExpression(exp.escape, PRECEDENCE[op])}`;
+      str += ` ESCAPE ${print(exp.escape, PRECEDENCE[op])}`;
     return wrap(str, op);
   } else if (exp instanceof Expression.Parameter) {
     return exp.path.toString();
   } else if (exp instanceof Expression.FunctionCall) {
-    return `${exp.name}(${exp.args.map((a) => stringifyExpression(a)).join(", ")})`;
+    return `${exp.name}(${exp.args.map((a) => print(a)).join(", ")})`;
   } else if (exp instanceof Expression.Cast) {
-    return `CAST(${stringifyExpression(exp.operand)} AS ${exp.type})`;
+    return `CAST(${print(exp.operand)} AS ${exp.type})`;
   } else if (exp instanceof Expression.Conditional) {
-    let str = `CASE WHEN ${stringifyExpression(exp.condition)} THEN ${stringifyExpression(exp.then)}`;
+    let str = `CASE WHEN ${print(exp.condition)} THEN ${print(exp.then)}`;
     if (
       exp.otherwise instanceof Expression.Literal &&
       exp.otherwise.value == null
     )
       str += " END";
     else if (exp.otherwise instanceof Expression.Conditional)
-      str += stringifyExpression(exp.otherwise).slice(4);
-    else str += ` ELSE ${stringifyExpression(exp.otherwise)} END`;
+      str += print(exp.otherwise).slice(4);
+    else str += ` ELSE ${print(exp.otherwise)} END`;
     return str;
   }
 

@@ -17,13 +17,20 @@ export type Value = string | number | boolean | null;
 
 export abstract class Expression {
   private _string: string | undefined;
+  private _exactString: string | undefined;
 
   abstract map(fn: (e: Expression, i: number) => Expression): Expression;
   abstract mapAsync(
     fn: (e: Expression, i: number) => Promise<Expression>,
   ): Promise<Expression>;
 
-  toString(): string {
+  // With exact, as for identity, a fraction that isn't a float prints as n / d
+  toString(exact = false): string {
+    if (exact) {
+      if (!this._exactString)
+        this._exactString = stringifyExpression(this, 0, true);
+      return this._exactString;
+    }
     if (!this._string) this._string = stringifyExpression(this);
     return this._string;
   }

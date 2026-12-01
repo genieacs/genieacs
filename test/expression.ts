@@ -83,6 +83,11 @@ void test("normalize arithmetic in comparisons", () => {
     ["x / (y + 1) = 2", "1 / (y + 1) * x = 2"],
     ["x * 1e300 * 1e300", "x * 1.7976931348623157e+308"],
     ["x * 0.1 + x * 0.2 > 0.3", "CAST(x AS NUMBER) > 1"],
+    // Different fractions that print the same aren't merged
+    [
+      "1 / (x + 0.3333333333333333) + 1 / (x + 1 / 3) = 6",
+      "1 / (x + 0.3333333333333333) + 1 / (x + 0.3333333333333333) = 6",
+    ],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(normalize(Expression.parse(input)).toString(), output);

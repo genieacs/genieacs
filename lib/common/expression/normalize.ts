@@ -31,10 +31,10 @@ class Indeterminates {
     res.sortedKeys = indeterminates1.sortedKeys.slice();
     res.map = new Map(indeterminates1.map);
     const strMap: Map<string, Expression> = new Map();
-    for (const k of res.map.keys()) strMap.set(k.toString(), k);
+    for (const k of res.map.keys()) strMap.set(k.toString(true), k);
 
     for (const [key, val] of indeterminates2.map) {
-      const k = strMap.get(key.toString());
+      const k = strMap.get(key.toString(true));
       if (!k) {
         res.map.set(key, val);
         res.sortedKeys.push(key);
@@ -50,8 +50,8 @@ class Indeterminates {
     }
 
     res.sortedKeys.sort((a, b) => {
-      const str1 = a.toString();
-      const str2 = b.toString();
+      const str1 = a.toString(true);
+      const str2 = b.toString(true);
       if (str1.length !== str2.length) return str2.length - str1.length;
       else if (str1 > str2) return 1;
       else if (str1 < str2) return -1;
@@ -70,10 +70,12 @@ class Indeterminates {
       const k2 = b.sortedKeys[i];
       const w2 = b.map.get(k2)!;
       if (w1 !== w2) return w2 - w1;
-      if (k1.toString().length > k2.toString().length) return -1;
-      else if (k1.toString().length < k2.toString().length) return 1;
-      else if (k1.toString() > k2.toString()) return 1;
-      else if (k1.toString() < k2.toString()) return -1;
+      const s1 = k1.toString(true);
+      const s2 = k2.toString(true);
+      if (s1.length > s2.length) return -1;
+      else if (s1.length < s2.length) return 1;
+      else if (s1 > s2) return 1;
+      else if (s1 < s2) return -1;
     }
     return 0;
   }
