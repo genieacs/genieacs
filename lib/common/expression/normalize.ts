@@ -224,10 +224,6 @@ class Polynomial extends Expression {
     return new Polynomial(Polynomial.simplifyTerms(terms));
   }
 
-  public divide(rhs: Polynomial): Polynomial {
-    return this.multiply(rhs.reciprocal());
-  }
-
   public toExpression(): Expression {
     const add: Expression[] = [];
     for (const t of this.terms) {
@@ -295,6 +291,32 @@ function toPolynomial(e: Expression): Polynomial | null {
     return Polynomial.fromConstant(e);
   }
   return Polynomial.fromIndeterminate(e);
+}
+
+// Each indeterminate of the polynomials, and whether it divides
+function powers(polys: Polynomial[]): Map<string, boolean> {
+  const res = new Map<string, boolean>();
+  for (const p of polys) {
+    for (const t of p.terms) {
+      for (const [k, w] of t.indeterminates.map) {
+        const str = k.toString(true);
+        res.set(str, res.get(str) || w < 0);
+      }
+    }
+  }
+  return res;
+}
+
+// Whether simplifying the operands to res loses where they're NULL
+function cancels(res: Polynomial, operands: Polynomial[]): boolean {
+  const kept = powers([res]);
+  for (const [str, divides] of powers(operands)) {
+    // Gone, as in x * 0, which is NULL where x is
+    if (!kept.has(str)) return true;
+    // No longer divides, as in x * x / x, which is NULL where x is 0
+    if (divides && !kept.get(str)) return true;
+  }
+  return false;
 }
 
 function fromPolynomial(e: Expression): Expression {
@@ -384,14 +406,21 @@ function normalizeCallback(exp: Expression): Expression {
       const lhs = toPolynomial(exp.left);
       const rhs = toPolynomial(exp.right);
       if (lhs == null || rhs == null) return new Expression.Literal(null);
-      if (exp.operator === "+") return lhs.add(rhs);
-      if (exp.operator === "-") return lhs.subtract(rhs);
-      if (exp.operator === "*") return lhs.multiply(rhs);
-      if (exp.operator === "/") {
+      let res: Polynomial;
+      let operands = [lhs, rhs];
+      if (exp.operator === "+") res = lhs.add(rhs);
+      else if (exp.operator === "-") res = lhs.subtract(rhs);
+      else if (exp.operator === "*") res = lhs.multiply(rhs);
+      else {
         if (rhs.terms.every((t) => !t.coefficientNumerator))
           return new Expression.Literal(null);
-        return lhs.divide(rhs);
+        const r = rhs.reciprocal();
+        // Also rhs's divisors, as in 1 / (1 / x), unless a sum, whole in r
+        operands = rhs.terms.length > 1 ? [lhs, r] : [lhs, rhs, r];
+        res = lhs.multiply(r);
       }
+      // Otherwise left as written, as simplifying would lose where it's NULL
+      if (!cancels(res, operands)) return res;
     } else if ([">", ">=", "<", "<=", "=", "<>"].includes(exp.operator)) {
       let lhs: Polynomial | undefined;
       let rhs: Polynomial | undefined;
@@ -411,8 +440,9 @@ function normalizeCallback(exp: Expression): Expression {
           rhs = Polynomial.fromConstant(exp.right);
       }
 
-      // Rearranging converts both sides to numbers, so they must be already
-      if (!lhs || !rhs) {
+      // Rearranging converts both sides to numbers, so they must be already,
+      // and mustn't cancel out
+      if (!lhs || !rhs || cancels(lhs.subtract(rhs), [lhs, rhs])) {
         if (exp.left instanceof Expression.Literal)
           exp = new Expression.Binary(
             SWAPPED_OPS[exp.operator],
