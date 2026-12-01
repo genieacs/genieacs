@@ -89,6 +89,7 @@ void test("normalize arithmetic in comparisons", () => {
     ["x / (y + 1) = 2", "1 / (y + 1) * x = 2"],
     ["x * 1e300 * 1e300", "x * 1.7976931348623157e+308"],
     ["x * 0.1 + x * 0.2 > 0.3", "CAST(x AS NUMBER) > 1"],
+    ["x + 1 AND (z AND y)", "x + 1 AND z AND y"],
     // Left as written, as cancelling loses where they're NULL
     ["x * 0 = 0", "x * 0 = 0"],
     ["y + x - x > 1", "x + y - x > 1"],

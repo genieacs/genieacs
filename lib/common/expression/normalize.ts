@@ -319,10 +319,10 @@ function cancels(res: Polynomial, operands: Polynomial[]): boolean {
   return false;
 }
 
+// At any depth, as reduce can move one down, such as when it regroups an AND
 function fromPolynomial(e: Expression): Expression {
   if (e instanceof Polynomial) return e.toExpression();
-  if (e instanceof Expression.Conditional) return e.map(fromPolynomial);
-  return e;
+  return e.map(fromPolynomial);
 }
 
 function normalizeCallback(exp: Expression): Expression {
@@ -341,14 +341,11 @@ function normalizeCallback(exp: Expression): Expression {
   }
 
   if (exp instanceof Expression.Conditional) {
-    let e = exp;
-
-    if (e.condition instanceof Polynomial)
-      e = new Expression.Conditional(
-        e.condition.toExpression(),
-        e.then,
-        e.otherwise,
-      );
+    let e = new Expression.Conditional(
+      fromPolynomial(exp.condition),
+      exp.then,
+      exp.otherwise,
+    );
 
     if (e.then instanceof Expression.Conditional) {
       e = new Expression.Conditional(
