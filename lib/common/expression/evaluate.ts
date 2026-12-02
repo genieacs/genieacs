@@ -1,4 +1,4 @@
-import Expression from "../expression.ts";
+import Expression, { Value } from "../expression.ts";
 import { checkLikeEscape, likeMatches } from "./parser.ts";
 
 export function compare(l: Expression.Literal, r: Expression.Literal): number {
@@ -47,15 +47,11 @@ export function toFloat(n: bigint, d: bigint): number {
   return clamp((n < 0n ? -1 : 1) * Number(q) * 2 ** -h * 2 ** (h - s));
 }
 
-export function toNumber(a: boolean | number | string): number {
-  switch (typeof a) {
-    case "number":
-      return a;
-    case "boolean":
-      return +a;
-    case "string":
-      return clamp(parseFloat(a) || 0);
-  }
+// NULL also where JavaScript gives NaN or Infinity
+export function toNumber(a: Value): number | null {
+  if (a == null) return null;
+  const n = typeof a === "string" ? parseFloat(a) : +a;
+  return Number.isFinite(n) ? n : null;
 }
 
 // Infinity isn't a value, so overflow stops at the largest number
@@ -176,10 +172,9 @@ export function reduce(exp: Expression): Expression {
         }
       }
     } else if (["+", "-", "*", "/"].includes(exp.operator)) {
-      if (exp.left instanceof Expression.Literal && exp.left.value == null)
-        return exp.left;
-      if (exp.right instanceof Expression.Literal && exp.right.value == null)
-        return exp.right;
+      for (const e of [exp.left, exp.right])
+        if (e instanceof Expression.Literal && toNumber(e.value) == null)
+          return new Expression.Literal(null);
       if (
         exp.left instanceof Expression.Literal &&
         exp.right instanceof Expression.Literal
@@ -203,18 +198,14 @@ export function reduce(exp: Expression): Expression {
         }
       }
     } else if (exp.operator === "%") {
-      if (exp.left instanceof Expression.Literal && exp.left.value == null)
-        return exp.left;
-      if (exp.right instanceof Expression.Literal && exp.right.value == null)
-        return exp.right;
-      if (
-        exp.left instanceof Expression.Literal &&
-        exp.right instanceof Expression.Literal
-      ) {
-        const a = toNumber(exp.left.value!);
-        const b = Math.trunc(toNumber(exp.right.value!));
-        if (b === 0) return new Expression.Literal(null);
-        return new Expression.Literal(a % b);
+      const [a, b] = [exp.left, exp.right].map((e) =>
+        e instanceof Expression.Literal ? toNumber(e.value) : undefined,
+      );
+      if (a === null || b === null) return new Expression.Literal(null);
+      if (a !== undefined && b !== undefined) {
+        const d = Math.trunc(b);
+        if (d === 0) return new Expression.Literal(null);
+        return new Expression.Literal(a % d);
       }
     } else if (exp.operator === "||") {
       if (exp.left instanceof Expression.Literal && exp.left.value == null)
@@ -280,13 +271,14 @@ export function reduce(exp: Expression): Expression {
       let p = 0;
       if (exp.args.length > 1) {
         if (exp.args[1] instanceof Expression.Literal) {
-          if (exp.args[1].value == null) return exp.args[1];
-          p = Math.trunc(toNumber(exp.args[1].value));
+          const q = toNumber(exp.args[1].value);
+          if (q == null) return new Expression.Literal(null);
+          p = Math.trunc(q);
         }
       }
       if (exp.args[0] instanceof Expression.Literal) {
-        if (exp.args[0].value == null) return exp.args[0];
         const n = toNumber(exp.args[0].value);
+        if (n == null) return new Expression.Literal(null);
         const d = 10 ** p;
         const m = n * d * (1 + Number.EPSILON);
         // Too large to have digits at that precision

@@ -1,5 +1,5 @@
 import Expression from "../expression.ts";
-import { reduce, reduced } from "./evaluate.ts";
+import { reduce, reduced, toNumber } from "./evaluate.ts";
 
 class Indeterminates {
   declare public map: Map<Expression, number>;
@@ -287,7 +287,7 @@ function cartesianProduct<T>(arrays: T[][]): T[][] {
 function toPolynomial(e: Expression): Polynomial | null {
   if (e instanceof Polynomial) return e;
   if (e instanceof Expression.Literal) {
-    if (e.value == null) return null;
+    if (toNumber(e.value) == null) return null;
     return Polynomial.fromConstant(e);
   }
   return Polynomial.fromIndeterminate(e);

@@ -33,7 +33,8 @@ void test("evaluate CAST", () => {
     ["CAST(TRUE AS STRING)", '"1"'],
     ["CAST(FALSE AS NUMBER)", "0"],
     ["CAST('3.5x' AS NUMBER)", "3.5"],
-    ["CAST('abc' AS NUMBER)", "0"],
+    ["CAST('abc' AS NUMBER)", "NULL"],
+    ["'abc' + 1", "NULL"],
     ["CAST('0' AS BOOLEAN)", "TRUE"],
     ["CAST('' AS BOOLEAN)", "FALSE"],
     ["CAST(NULL AS NUMBER)", "NULL"],
@@ -82,7 +83,7 @@ void test("evaluate numbers out of range", () => {
   const cases = [
     ["1e308 * 10", "1.7976931348623157e+308"],
     ["1e308 * 10 > 1.7976931348623157e308", "TRUE"],
-    ["CAST('Infinity' AS NUMBER)", "1.7976931348623157e+308"],
+    ["CAST('Infinity' AS NUMBER)", "NULL"],
     ["ROUND(1e300, 10)", "1e+300"],
     ["ROUND(1, -400)", "0"],
     ["1e400", "1.7976931348623157e+308"],

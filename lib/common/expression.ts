@@ -5,7 +5,6 @@ import {
 } from "./expression/parser.ts";
 import Path from "./path.ts";
 import {
-  clamp,
   isBoolean,
   reduce,
   reduced,
@@ -183,8 +182,9 @@ export namespace Expression {
     // A float stands for its shortest decimal, the one it prints as
     static from(e: Literal): Fraction {
       if (e instanceof Fraction) return e;
-      // Device data can hold Infinity
-      return Fraction.parse(clamp(toNumber(e.value!)).toString());
+      const n = toNumber(e.value);
+      if (n == null) throw new Error("Not a number");
+      return Fraction.parse(n.toString());
     }
   }
 

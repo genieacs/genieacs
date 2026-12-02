@@ -83,8 +83,8 @@ function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
       )
     )
       yield exp;
-    // Also NULL for a zero divisor
-    else if (exp.operator === "/" || exp.operator === "%") yield exp;
+    // Also NULL for a zero divisor or a string that isn't a number
+    else if (["+", "-", "*", "/", "%"].includes(exp.operator)) yield exp;
     // Not NULL wherever an operand is, as FALSE AND NULL is FALSE
     else if (exp.operator === "AND" || exp.operator === "OR") yield exp;
     else {
@@ -95,10 +95,8 @@ function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
     if (exp.name === "NOW") return;
     else if (exp.name === "LOWER" || exp.name === "UPPER")
       yield* findIsNullDeps(exp.args[0]);
-    else if (exp.name === "ROUND") {
-      for (const e of exp.args.slice(0, 2)) yield* findIsNullDeps(e);
-    }
-  } else if (exp instanceof Expression.Cast) {
+    else if (exp.name === "ROUND") yield exp;
+  } else if (exp instanceof Expression.Cast && exp.type !== "NUMBER") {
     yield* findIsNullDeps(exp.operand);
   } else yield exp;
 }
