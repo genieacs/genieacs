@@ -70,7 +70,7 @@ export abstract class SynthContextBase<
 function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
   if (exp instanceof Expression.Literal) return;
   else if (exp instanceof Expression.Unary) {
-    if (exp.operator === "IS NULL" || exp.operator === "IS NOT NULL") return;
+    if (exp.operator.startsWith("IS ")) return;
     yield* findIsNullDeps(exp.operand);
   } else if (exp instanceof Expression.Binary) {
     // Also NULL for an invalid escape, unless reduce() has checked it
@@ -188,6 +188,21 @@ export namespace Clause {
       }
 
       return minterms;
+    }
+  }
+
+  export class IsTrue extends Clause {
+    constructor(public operand: Clause) {
+      super();
+    }
+    getMinterms(context: SynthContextBase<Clause>, res: number): Minterm[] {
+      const r = (res & 0b100) | (res & 0b010 ? 0b011 : 0);
+      if (!r) return [];
+      if (r === 0b111) return [[]];
+      return this.operand.getMinterms(context, r);
+    }
+    *getNullables(): IterableIterator<IsNull> {
+      // Never returns null
     }
   }
 
@@ -423,6 +438,14 @@ export namespace Clause {
         return new IsNull(fromExpression(exp.operand));
       if (exp.operator === "IS NOT NULL")
         return new Not(new IsNull(fromExpression(exp.operand)));
+      if (exp.operator === "IS TRUE")
+        return new IsTrue(fromExpression(exp.operand));
+      if (exp.operator === "IS NOT TRUE")
+        return new Not(new IsTrue(fromExpression(exp.operand)));
+      if (exp.operator === "IS FALSE")
+        return new IsTrue(new Not(fromExpression(exp.operand)));
+      if (exp.operator === "IS NOT FALSE")
+        return new Not(new IsTrue(new Not(fromExpression(exp.operand))));
     } else if (exp instanceof Expression.Binary) {
       if (exp.operator === "AND")
         return new And([fromExpression(exp.left), fromExpression(exp.right)]);

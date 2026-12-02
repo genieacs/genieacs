@@ -79,6 +79,10 @@ void test("minimize", async () => {
   cases.push("1 / decimal > 1 OR NOT 1 / decimal > 1");
   cases.push("string % decimal > 1 OR NOT string % decimal > 1");
   cases.push("CAST(decimal = 1 OR string = '' AS NUMBER) AND decimal IS NULL");
+  cases.push("(decimal > 0) IS TRUE");
+  cases.push("(decimal = 10) IS NOT TRUE");
+  cases.push("(string = 'a' OR decimal > 0) IS FALSE");
+  cases.push("(string LIKE 'ab%') IS NOT FALSE");
 
   for (const [s1, s2, s3, op1, op2] of getPermutations(
     STRING_VALUES.filter((s) => s),

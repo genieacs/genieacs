@@ -78,6 +78,10 @@ const BOOLEAN_OPERATORS = new Set([
   "NOT",
   "IS NULL",
   "IS NOT NULL",
+  "IS TRUE",
+  "IS NOT TRUE",
+  "IS FALSE",
+  "IS NOT FALSE",
   "AND",
   "OR",
   "=",
@@ -128,6 +132,18 @@ export function reduce(exp: Expression): Expression {
       if (exp.operand instanceof Expression.Literal) {
         return new Expression.Literal(exp.operand.value != null);
       }
+    } else if (/^IS (NOT )?(TRUE|FALSE)$/.test(exp.operator)) {
+      if (exp.operand instanceof Expression.Literal) {
+        const v = exp.operand.value;
+        const is = v != null && !!v === exp.operator.endsWith("TRUE");
+        return new Expression.Literal(is !== exp.operator.includes("NOT"));
+      }
+      // These convert their operand anyway
+      if (
+        exp.operand instanceof Expression.Cast &&
+        exp.operand.type === "BOOLEAN"
+      )
+        return new Expression.Unary(exp.operator, exp.operand.operand);
     }
   } else if (exp instanceof Expression.Binary) {
     if (exp.operator === "AND") {

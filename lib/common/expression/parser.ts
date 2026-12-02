@@ -86,6 +86,15 @@ const MAX_ALIAS_DEPTH = 2;
 // Identifies alias levels in the boundry stack by reference
 const ALIAS_BOUNDRY = [CHAR_CLOSE_BRACKET];
 
+const IS_OPERATORS = [
+  "IS NULL",
+  "IS NOT NULL",
+  "IS TRUE",
+  "IS NOT TRUE",
+  "IS FALSE",
+  "IS NOT FALSE",
+];
+
 const BINARY_OPERATORS = [
   ">=",
   "<=",
@@ -119,6 +128,10 @@ const PRECEDENCE: Record<string, number> = {
   "NOT LIKE": 20,
   "IS NULL": 20,
   "IS NOT NULL": 20,
+  "IS TRUE": 20,
+  "IS NOT TRUE": 20,
+  "IS FALSE": 20,
+  "IS NOT FALSE": 20,
   "||": 30,
   "+": 31,
   "-": 31,
@@ -146,7 +159,7 @@ function findOperator(cursor: Cursor): string {
   cursor.skipwhitespace();
   let found = "";
   let foundCursor = cursor;
-  let operators = [...BINARY_OPERATORS, "IS NULL", "IS NOT NULL"];
+  let operators = [...BINARY_OPERATORS, ...IS_OPERATORS];
   for (let i = 0; operators.length && cursor.charCode; ++i) {
     let c = cursor.charCode;
     cursor.step();
@@ -331,10 +344,8 @@ export function parseExpression(cursor: Cursor, presedence = 0): Expression {
     const op = findOperator(cursor2);
     const p = PRECEDENCE[op];
     if (p <= presedence) return lhs;
-    if (op === "IS NULL") {
-      lhs = new Expression.Unary("IS NULL", lhs);
-    } else if (op === "IS NOT NULL") {
-      lhs = new Expression.Unary("IS NOT NULL", lhs);
+    if (IS_OPERATORS.includes(op)) {
+      lhs = new Expression.Unary(op, lhs);
     } else if (op === "LIKE" || op === "NOT LIKE") {
       const rhs = parseExpression(cursor2, p);
       const cursor3 = cursor2.fork();
@@ -533,7 +544,7 @@ export function stringifyExpression(
   } else if (exp instanceof Expression.Unary) {
     if (exp.operator === "NOT") {
       return wrap(`NOT ${print(exp.operand, PRECEDENCE[exp.operator])}`, "NOT");
-    } else if (exp.operator === "IS NULL" || exp.operator === "IS NOT NULL") {
+    } else if (IS_OPERATORS.includes(exp.operator)) {
       return wrap(
         `${print(exp.operand, PRECEDENCE[exp.operator])} ${exp.operator}`,
         exp.operator,

@@ -51,6 +51,21 @@ void test("evaluate CAST", () => {
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
 });
 
+void test("evaluate IS TRUE and IS FALSE", () => {
+  const cases = [
+    ["NULL IS TRUE", "FALSE"],
+    ["NULL IS NOT TRUE", "TRUE"],
+    ["NULL IS FALSE", "FALSE"],
+    ["NULL IS NOT FALSE", "TRUE"],
+    ["'' IS FALSE", "TRUE"],
+    ["'0' IS TRUE", "TRUE"],
+    ["CAST(a AS BOOLEAN) IS FALSE", "a IS FALSE"],
+    ["a = 1 is not true", "(a = 1) IS NOT TRUE"],
+  ];
+  for (const [input, output] of cases)
+    assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
+});
+
 void test("evaluate arithmetic exactly", () => {
   const cases = [
     ["0.1 + 0.2", "0.3"],
