@@ -104,7 +104,29 @@ void test("toMongoQuery", async () => {
         ],
       },
     ],
-    ["Param1 > 'value'", { "Param1._value": { $gt: "value" } }],
+    [
+      "Param1 > 'value'",
+      {
+        $or: [
+          { "Param1._value": { $gt: "value" } },
+          { "Param1._value": { $gte: false } },
+        ],
+      },
+    ],
+    ["Param1 = TRUE", { "Param1._value": { $eq: true } }],
+    [
+      "Param1 < TRUE",
+      {
+        $or: [
+          { "Param1._value": { $lt: true } },
+          { "Param1._value": { $lt: { $date: "1970-01-01T00:00:00Z" } } },
+          { "Param1._value": { $lt: 0 } },
+          { "Param1._value": { $gte: { $date: "1970-01-01T00:00:00Z" } } },
+          { "Param1._value": { $gte: 0 } },
+          { "Param1._value": { $gte: "" } },
+        ],
+      },
+    ],
     ["Param1 IS NOT NULL", { "Param1._value": { $ne: null } }],
     [
       "Param1 LIKE 'value'",
@@ -121,6 +143,10 @@ void test("toMongoQuery", async () => {
           $regularExpression: { options: "is", pattern: "^value\\z" },
         },
       },
+    ],
+    [
+      "(Param1 LIKE 'value') IS NULL",
+      { "Param1._value": { $not: { $gte: "" } } },
     ],
     [
       "Param1 <> 'value2' OR NOT (Param2 = 'value1' OR Param1 < 'value2')",
@@ -223,6 +249,23 @@ void test("toMongoQuery translates bookmark expressions", () => {
         $or: [
           { "Param1._value": { $eq: "abc" }, _id: { $lte: "device-1" } },
           { "Param1._value": { $gt: "abc" } },
+          { "Param1._value": { $gte: false } },
+        ],
+      },
+    ],
+    // Boolean bookmark value: every number, date and string sorts before it
+    [
+      { Param1: 1, "DeviceID.ID": 1 },
+      { Param1: false, "DeviceID.ID": "device-1" },
+      {
+        $or: [
+          { "Param1._value": { $eq: false }, _id: { $lte: "device-1" } },
+          { "Param1._value": { $eq: null } },
+          { "Param1._value": { $lt: { $date: "1970-01-01T00:00:00Z" } } },
+          { "Param1._value": { $lt: 0 } },
+          { "Param1._value": { $gte: { $date: "1970-01-01T00:00:00Z" } } },
+          { "Param1._value": { $gte: 0 } },
+          { "Param1._value": { $gte: "" } },
         ],
       },
     ],

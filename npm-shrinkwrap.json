@@ -51,14 +51,12 @@
         "@types/later": "^1.2.9",
         "@types/node": "^25.3.5",
         "@types/seedrandom": "^3.0.8",
-        "@types/sql.js": "^1.4.11",
         "@typescript/native-preview": "beta",
         "esbuild": "^0.27.4",
         "eslint": "^10.0.3",
         "eslint-config-prettier": "^10.1.8",
         "globals": "^17.4.0",
         "prettier": "^3.8.1",
-        "sql.js": "^1.14.1",
         "svgo": "^3.3.3",
         "tailwindcss": "^4.2.1",
         "typescript-eslint": "^8.56.1",
@@ -2903,13 +2901,6 @@
         "@types/node": "*"
       }
     },
-    "node_modules/@types/emscripten": {
-      "version": "1.41.5",
-      "resolved": "https://registry.npmjs.org/@types/emscripten/-/emscripten-1.41.5.tgz",
-      "integrity": "sha512-cMQm7pxu6BxtHyqJ7mQZ2kXWV5SLmugybFdHCBbJ5eHzOo6VhBckEgAT3//rP5FwPHNPeEiq4SmQ5ucBwsOo4Q==",
-      "dev": true,
-      "license": "MIT"
-    },
     "node_modules/@types/esrecurse": {
       "version": "4.3.1",
       "resolved": "https://registry.npmjs.org/@types/esrecurse/-/esrecurse-4.3.1.tgz",
@@ -3093,17 +3084,6 @@
       "dev": true,
       "dependencies": {
         "@types/http-errors": "*",
-        "@types/node": "*"
-      }
-    },
-    "node_modules/@types/sql.js": {
-      "version": "1.4.11",
-      "resolved": "https://registry.npmjs.org/@types/sql.js/-/sql.js-1.4.11.tgz",
-      "integrity": "sha512-QXIx38p2ZThJaK9vP5ZdqdlRe1FG9I8SmCZOS7FHfB/2qPAjZwkL7/vlfPg6N/oWHuuOaGg/P/IRwfP2W0kWVQ==",
-      "dev": true,
-      "license": "MIT",
-      "dependencies": {
-        "@types/emscripten": "*",
         "@types/node": "*"
       }
     },
@@ -5875,12 +5855,6 @@
         "memory-pager": "^1.0.2"
       }
     },
-    "node_modules/sql.js": {
-      "version": "1.14.1",
-      "resolved": "https://registry.npmjs.org/sql.js/-/sql.js-1.14.1.tgz",
-      "integrity": "sha512-gcj8zBWU5cFsi9WUP+4bFNXAyF1iRpA3LLyS/DP5xlrNzGmPIizUeBggKa8DbDwdqaKwUcTEnChtd2grWo/x/A==",
-      "dev": true
-    },
     "node_modules/statuses": {
       "version": "2.0.2",
       "resolved": "https://registry.npmjs.org/statuses/-/statuses-2.0.2.tgz",
@@ -8361,12 +8335,6 @@
         "@types/node": "*"
       }
     },
-    "@types/emscripten": {
-      "version": "1.41.5",
-      "resolved": "https://registry.npmjs.org/@types/emscripten/-/emscripten-1.41.5.tgz",
-      "integrity": "sha512-cMQm7pxu6BxtHyqJ7mQZ2kXWV5SLmugybFdHCBbJ5eHzOo6VhBckEgAT3//rP5FwPHNPeEiq4SmQ5ucBwsOo4Q==",
-      "dev": true
-    },
     "@types/esrecurse": {
       "version": "4.3.1",
       "resolved": "https://registry.npmjs.org/@types/esrecurse/-/esrecurse-4.3.1.tgz",
@@ -8543,16 +8511,6 @@
       "dev": true,
       "requires": {
         "@types/http-errors": "*",
-        "@types/node": "*"
-      }
-    },
-    "@types/sql.js": {
-      "version": "1.4.11",
-      "resolved": "https://registry.npmjs.org/@types/sql.js/-/sql.js-1.4.11.tgz",
-      "integrity": "sha512-QXIx38p2ZThJaK9vP5ZdqdlRe1FG9I8SmCZOS7FHfB/2qPAjZwkL7/vlfPg6N/oWHuuOaGg/P/IRwfP2W0kWVQ==",
-      "dev": true,
-      "requires": {
-        "@types/emscripten": "*",
         "@types/node": "*"
       }
     },
@@ -10391,12 +10349,6 @@
       "requires": {
         "memory-pager": "^1.0.2"
       }
-    },
-    "sql.js": {
-      "version": "1.14.1",
-      "resolved": "https://registry.npmjs.org/sql.js/-/sql.js-1.14.1.tgz",
-      "integrity": "sha512-gcj8zBWU5cFsi9WUP+4bFNXAyF1iRpA3LLyS/DP5xlrNzGmPIizUeBggKa8DbDwdqaKwUcTEnChtd2grWo/x/A==",
-      "dev": true
     },
     "statuses": {
       "version": "2.0.2",

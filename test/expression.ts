@@ -30,7 +30,7 @@ void test("parse function calls", () => {
 
 void test("evaluate CAST", () => {
   const cases = [
-    ["CAST(TRUE AS STRING)", '"1"'],
+    ["CAST(TRUE AS STRING)", '"true"'],
     ["CAST(FALSE AS NUMBER)", "0"],
     ["CAST('3.5x' AS NUMBER)", "3.5"],
     ["CAST('abc' AS NUMBER)", "NULL"],
@@ -47,6 +47,20 @@ void test("evaluate CAST", () => {
     ["TRUE AND a", "CAST(a AS BOOLEAN)"],
     ["NOT NOT a", "CAST(a AS BOOLEAN)"],
     ["TRUE AND a AND b", "a AND b"],
+  ];
+  for (const [input, output] of cases)
+    assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
+});
+
+void test("evaluate values of different types", () => {
+  const cases = [
+    ["TRUE = 1", "FALSE"],
+    ["TRUE > 'a'", "TRUE"],
+    ["'a' > 10", "TRUE"],
+    ["10 LIKE '1%'", "NULL"],
+    ["TRUE NOT LIKE 't%'", "NULL"],
+    ["'1' LIKE 1", "NULL"],
+    ["UPPER(TRUE)", "NULL"],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
@@ -106,6 +120,7 @@ void test("normalize arithmetic in comparisons", () => {
     ["x * 1e300 * 1e300", "x * 1.7976931348623157e+308"],
     ["x * 0.1 + x * 0.2 > 0.3", "CAST(x AS NUMBER) > 1"],
     ["x + 1 AND (z AND y)", "x + 1 AND z AND y"],
+    ["x + 1 = TRUE", "x + 1 = TRUE"],
     // Left as written, as cancelling loses where they're NULL
     ["x * 0 = 0", "x * 0 = 0"],
     ["y + x - x > 1", "x + y - x > 1"],

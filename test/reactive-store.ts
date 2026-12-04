@@ -2464,16 +2464,13 @@ void test("a demand fresher than an in-flight request does not reuse it", async 
 //                             range matching (via toMongoQuery; see the
 //                             bookmark translation test in test/db.ts)
 //
-// The pagination contract: each sort key holds values of a single scalar type,
-// or null/missing. Mixed number/string within one key also works (all sides
-// agree strings sort after numbers). Booleans mixed with numbers within one
-// key are OUTSIDE the contract for expression evaluation: the client
-// evaluator (lib/common/expression/evaluate.ts compare) coerces booleans to
-// numbers, disagreeing with MongoDB's type-bracket order (booleans after
-// strings) which compareFunction follows. In practice boolean params (Tags)
-// are boolean-or-missing only. String caveat: MongoDB compares UTF-8 bytes,
-// JS UTF-16 code units — parity holds for ASCII; exotic code points may order
-// differently (same as master).
+// The pagination contract: a sort key holds numbers, strings or booleans,
+// mixed or not, or null/missing: all sides order them null < numbers <
+// strings < booleans. Dates mixed with other types within one key are OUTSIDE
+// the contract: the client compares a date as its timestamp, a number, while
+// MongoDB sorts dates after booleans. String caveat: MongoDB compares UTF-8
+// bytes, JS UTF-16 code units — parity holds for ASCII; exotic code points may
+// order differently (same as master).
 
 const PARITY_DOMAINS: Record<
   string,
@@ -2482,6 +2479,7 @@ const PARITY_DOMAINS: Record<
   number: [null, undefined, -10, 0, 10],
   string: [null, undefined, "", "a", "ab"],
   boolean: [null, undefined, false, true],
+  mixed: [null, undefined, -10, 0, "", "a", false, true],
 };
 
 function parityRow(

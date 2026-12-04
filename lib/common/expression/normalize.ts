@@ -422,18 +422,17 @@ function normalizeCallback(exp: Expression): Expression {
       let lhs: Polynomial | undefined;
       let rhs: Polynomial | undefined;
 
-      // Booleans compare as 0 and 1
       if (exp.left instanceof Polynomial) lhs = exp.left;
       else if (exp.left instanceof Expression.Literal) {
         if (exp.left.value == null) return exp.left;
-        else if (typeof exp.left.value !== "string")
+        else if (typeof exp.left.value === "number")
           lhs = Polynomial.fromConstant(exp.left);
       }
 
       if (exp.right instanceof Polynomial) rhs = exp.right;
       else if (exp.right instanceof Expression.Literal) {
         if (exp.right.value == null) return exp.right;
-        else if (typeof exp.right.value !== "string")
+        else if (typeof exp.right.value === "number")
           rhs = Polynomial.fromConstant(exp.right);
       }
 

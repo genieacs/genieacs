@@ -11,17 +11,36 @@ import {
   Clause,
 } from "../common/expression/synth.ts";
 import normalize from "../common/expression/normalize.ts";
-import { compare } from "../common/expression/evaluate.ts";
+import { TYPE_ORDER, compare } from "../common/expression/evaluate.ts";
 
 type Minterm = number[];
 
+type MongoType = "bool" | "number" | "string" | "date" | "oid";
+
 // The field types a query can drop each cast for, as it changes nothing
-// compared: a date is already its timestamp, and TRUE already compares as 1
+// compared: a date is already its timestamp
 const CAST_TYPES = {
   BOOLEAN: ["bool"],
-  NUMBER: ["bool", "number", "date"],
+  NUMBER: ["number", "date"],
   STRING: ["string"],
 };
+
+// Field types in the order expressions compare them (a date is its timestamp,
+// an oid a string), each with comparisons all its values pass, as $type can't
+// use an index
+const TYPE_BRACKETS: [MongoType, CompareOp, string | number | boolean][][] = [
+  [
+    ["number", "$gte", 0],
+    ["number", "$lt", 0],
+    ["date", "$gte", 0],
+    ["date", "$lt", 0],
+  ],
+  [
+    ["string", "$gte", ""],
+    ["oid", "$gte", "000000000000000000000000"],
+  ],
+  [["bool", "$gte", false]],
+];
 
 function getParam(exp: Expression, collection: string): string {
   if (exp instanceof Expression.Cast) {
@@ -205,7 +224,7 @@ class MongoClauseCompare<T> extends MongoClause {
     public readonly parameter: string,
     public readonly op: CompareOp,
     public readonly value: T,
-    public readonly type: "" | "bool" | "number" | "string" | "date" | "oid",
+    public readonly type: "" | MongoType,
   ) {
     super();
   }
@@ -297,8 +316,30 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
     if (res === 0b001) {
       const minterms: number[][] = [];
       for (const dep of clause.getNullables()) {
-        const e = dep.operand.expression();
+        let e = dep.operand.expression();
+        // Also NULL where the parameter isn't a string
+        let string = false;
+        if (
+          e instanceof Expression.Like &&
+          e.right instanceof Expression.Literal &&
+          (!e.escape || e.escape instanceof Expression.Literal)
+        ) {
+          e = e.left;
+          string = true;
+        }
+        if (
+          e instanceof Expression.FunctionCall &&
+          ["UPPER", "LOWER"].includes(e.name)
+        ) {
+          e = e.args[0];
+          string = true;
+        }
         const param = getParam(e, this.collection);
+        if (string) {
+          const c = new MongoClauseCompare(param, "$gte", "", "string");
+          minterms.push([this.getVar(c) << 1]);
+          continue;
+        }
         if (param.startsWith("Tags.") && this.collection === "devices") {
           const t = decodeTag(param.slice(5));
           const c = new MongoClauseArray("_tags", t);
@@ -322,8 +363,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       if (!(exp.right instanceof Expression.Literal))
         throw new Error(`Right-hand operand must be a literal value`);
 
-      let rhs = exp.right.value;
-      if (typeof rhs === "boolean") rhs = +rhs;
+      const rhs = exp.right.value;
       // A fraction between two floats is above or below the nearest one's
       // value, so no stored number equals it
       const side =
@@ -341,8 +381,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       ) {
         const t = decodeTag(param.slice(5));
         const c = new MongoClauseArray("_tags", t);
-        if (typeof rhs === "string" || side) rhs = 2;
-        if ((rhs === 1) !== truthy) return [];
+        if ((rhs === true) !== truthy) return [];
         return [[(this.getVar(c) << 1) ^ 1]];
       }
 
@@ -377,8 +416,6 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
           if (b)
             clauses.push(new MongoClauseCompare(param, b[0], b[1], "date"));
         }
-        if (possibleTypes.has("bool") && (rhs === 0 || rhs === 1))
-          clauses.push(new MongoClauseCompare(param, op, !!rhs, "bool"));
       } else if (typeof rhs === "string") {
         if (possibleTypes.has("string"))
           clauses.push(new MongoClauseCompare(param, op, rhs, "string"));
@@ -388,6 +425,8 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
           if (oid && (op !== "$eq" || oid === rhs))
             clauses.push(new MongoClauseCompare(param, op, oid, "oid"));
         }
+      } else if (typeof rhs === "boolean" && possibleTypes.has("bool")) {
+        clauses.push(new MongoClauseCompare(param, op, rhs, "bool"));
       }
 
       if (op === "$eq" && !truthy) {
@@ -395,48 +434,17 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         return [clauses.map((c) => this.getVar(c) << 1)];
       }
 
-      // In the following clauses we could use $type operator, but we want the
-      // final query to use comparison operators to check for type because the
-      // $type operator in MongoDB doesn't use indexes
-      if (typeof rhs === "number") {
-        if (possibleTypes.has("bool")) {
-          if (
-            (rhs > 1 && (op === "$lt" || op === "$lte")) ||
-            (rhs < 0 && (op === "$gt" || op === "$gte"))
-          )
-            clauses.push(new MongoClauseCompare(param, "$gte", false, "bool"));
-        }
-
-        if (op === "$gt" || op === "$gte") {
-          if (possibleTypes.has("string"))
-            clauses.push(new MongoClauseCompare(param, "$gte", "", "string"));
-
-          if (possibleTypes.has("oid")) {
-            clauses.push(
-              new MongoClauseCompare(
-                param,
-                "$gte",
-                "000000000000000000000000",
-                "oid",
-              ),
-            );
-          }
-        }
-      } else if (typeof rhs === "string") {
-        if (op === "$lt" || op === "$lte") {
-          if (possibleTypes.has("bool"))
-            clauses.push(new MongoClauseCompare(param, "$gte", false, "bool"));
-
-          if (possibleTypes.has("number")) {
-            clauses.push(new MongoClauseCompare(param, "$gte", 0, "number"));
-            clauses.push(new MongoClauseCompare(param, "$lt", 0, "number"));
-          }
-          if (possibleTypes.has("date")) {
-            clauses.push(new MongoClauseCompare(param, "$gte", 0, "date"));
-            clauses.push(new MongoClauseCompare(param, "$lt", 0, "date"));
-          }
-        }
-      }
+      // Every value of the types ordered after or before rhs's
+      const i = TYPE_ORDER.indexOf(typeof rhs);
+      const others =
+        op === "$gt" || op === "$gte"
+          ? TYPE_BRACKETS.slice(i + 1)
+          : op === "$lt" || op === "$lte"
+            ? TYPE_BRACKETS.slice(0, i)
+            : [];
+      for (const [type, o, v] of others.flat())
+        if (possibleTypes.has(type))
+          clauses.push(new MongoClauseCompare(param, o, v, type));
 
       return clauses.map((c) => [(this.getVar(c) << 1) ^ 1]);
     } else if (exp.operator === "LIKE") {

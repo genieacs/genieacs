@@ -73,16 +73,8 @@ function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
     if (exp.operator.startsWith("IS ")) return;
     yield* findIsNullDeps(exp.operand);
   } else if (exp instanceof Expression.Binary) {
-    // Also NULL for an invalid escape, unless reduce() has checked it
-    if (
-      exp instanceof Expression.Like &&
-      exp.escape &&
-      !(
-        exp.right instanceof Expression.Literal &&
-        exp.escape instanceof Expression.Literal
-      )
-    )
-      yield exp;
+    // Also NULL for an operand that isn't a string, or an invalid escape
+    if (exp.operator === "LIKE" || exp.operator === "NOT LIKE") yield exp;
     // Also NULL for a zero divisor or a string that isn't a number
     else if (["+", "-", "*", "/", "%"].includes(exp.operator)) yield exp;
     // Not NULL wherever an operand is, as FALSE AND NULL is FALSE
@@ -93,12 +85,21 @@ function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
     }
   } else if (exp instanceof Expression.FunctionCall) {
     if (exp.name === "NOW") return;
-    else if (exp.name === "LOWER" || exp.name === "UPPER")
-      yield* findIsNullDeps(exp.args[0]);
-    else if (exp.name === "ROUND") yield exp;
+    else if (["LOWER", "UPPER", "ROUND"].includes(exp.name)) yield exp;
   } else if (exp instanceof Expression.Cast && exp.type !== "NUMBER") {
     yield* findIsNullDeps(exp.operand);
   } else yield exp;
+}
+
+// The operands an expression is NULL wherever they are
+function nullOperands(exp: Expression): Expression[] {
+  if (exp instanceof Expression.Like && exp.escape)
+    return [exp.left, exp.right, exp.escape];
+  if (exp instanceof Expression.Binary)
+    return ["AND", "OR"].includes(exp.operator) ? [] : [exp.left, exp.right];
+  if (exp instanceof Expression.FunctionCall)
+    return ["LOWER", "UPPER", "ROUND"].includes(exp.name) ? exp.args : [];
+  return [];
 }
 
 // A clause is built from the opposite operator, then negated
@@ -322,18 +323,10 @@ export namespace Clause {
       res = res & 0b111;
       if (!res) return [];
       if (res === 0b111) return [[]];
-      if (res === 0b001 || res === 0b110)
-        return this.lhs.getMinterms(context, res);
       return context.getMinterms(this, res);
     }
     isBoolean(): boolean {
       return true;
-    }
-    isNullable(c: IsNull): boolean {
-      return this.lhs.isNullable(c);
-    }
-    getNullables(): IterableIterator<IsNull> {
-      return this.lhs.getNullables();
     }
     expression(): Expression {
       let lhs = this.lhs.expression();
@@ -650,13 +643,12 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
       );
 
       for (const like of likeGroup) {
+        const likeVar = this.getVar(like);
         if (like.contradiction) continue;
 
         const pattern = like.fn
           ? like.pattern.map((c) => c.toLowerCase())
           : like.pattern;
-
-        const likeVar = this.getVar(like);
 
         for (const compare of compareGroupAll.filter((c) => c.op === "=")) {
           const rhs = compare.rhs.value;
@@ -735,6 +727,17 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
       }
 
       if (clause instanceof Clause.IsNull) {
+        // NULL wherever an operand is, through nested operations
+        const stack = [clause.operand.expression()];
+        while (stack.length) {
+          for (const o of nullOperands(stack.pop()!)) {
+            for (const d of findIsNullDeps(o)) {
+              const n = this.getVar(new Clause.IsNull(new Clause.Exp(d)));
+              dcSet.push([(n << 2) ^ 3, (v << 2) ^ 2]);
+              stack.push(d);
+            }
+          }
+        }
         if (clause.operand instanceof Clause.Exp) {
           if (clause.operand.exp instanceof Expression.Parameter) {
             const str = clause.operand.exp.path.toString();

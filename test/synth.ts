@@ -1,6 +1,5 @@
 import test from "node:test";
 import assert from "node:assert";
-import initSqlJs, { Database } from "sql.js/dist/sql-asm.js";
 import {
   covers,
   minimize,
@@ -8,39 +7,34 @@ import {
   subtract,
   areEquivalent,
 } from "../lib/common/expression/synth.ts";
-import Expression from "../lib/common/expression.ts";
+import Expression, { Value } from "../lib/common/expression.ts";
 
 function isFalse(expr: Expression): boolean {
   return expr instanceof Expression.Literal && expr.value === false;
 }
 
 const STRING_VALUES = [null, "", "a", "ab", "ab10", "ab-10"];
-const DECIMAL_VALUES = [null, 0, -10, 10];
+const DECIMAL_VALUES = [null, 0, -10, 10, false, true];
 
-let db: Database;
+const ROWS: Record<string, Value>[] = getPermutations(
+  STRING_VALUES,
+  DECIMAL_VALUES,
+).map(([string, decimal]) => ({ string, decimal }));
 
-async function query(filter: string): Promise<Set<number>> {
-  if (!db) {
-    const sql = await initSqlJs();
-    db = new sql.Database();
-
-    db.run(
-      "CREATE TABLE test (id INTEGER PRIMARY KEY, string STRING, decimal DECIMAL(4,2))",
+// Checked with our own evaluator, as SQLite has no booleans
+function query(filter: string): Set<number> {
+  const exp = Expression.parse(filter);
+  const res = new Set<number>();
+  for (const [id, row] of ROWS.entries()) {
+    const v = exp.evaluate((e) =>
+      e instanceof Expression.Parameter
+        ? new Expression.Literal(row[e.path.toString()])
+        : e,
     );
-
-    const stmt = db.prepare("INSERT INTO test (string, decimal) VALUES (?, ?)");
-    const count = STRING_VALUES.length * DECIMAL_VALUES.length;
-    for (let i = 0; i < count; ++i) {
-      const str = i % STRING_VALUES.length;
-      const dec = Math.trunc(i / STRING_VALUES.length) % DECIMAL_VALUES.length;
-      stmt.run([STRING_VALUES[str], DECIMAL_VALUES[dec]]);
-    }
-    stmt.free();
+    assert.ok(v instanceof Expression.Literal, filter);
+    if (v.value) res.add(id);
   }
-
-  const res = db.exec(`SELECT id FROM test WHERE ${filter}`);
-  if (!res.length) return new Set();
-  return new Set(res[0].values.flat() as number[]);
+  return res;
 }
 
 function setsEqual(set1: Set<number>, set2: Set<number>): boolean {
@@ -65,7 +59,7 @@ function getPermutations(...arrs: any[][]): any[][] {
   return res;
 }
 
-void test("minimize", async () => {
+void test("minimize", () => {
   const cases: string[] = [];
 
   cases.push("null");
@@ -78,11 +72,16 @@ void test("minimize", async () => {
   cases.push("decimal >= string");
   cases.push("1 / decimal > 1 OR NOT 1 / decimal > 1");
   cases.push("string % decimal > 1 OR NOT string % decimal > 1");
+  cases.push("decimal = FALSE AND decimal <> 0");
   cases.push("CAST(decimal = 1 OR string = '' AS NUMBER) AND decimal IS NULL");
   cases.push("(decimal > 0) IS TRUE");
   cases.push("(decimal = 10) IS NOT TRUE");
   cases.push("(string = 'a' OR decimal > 0) IS FALSE");
   cases.push("(string LIKE 'ab%') IS NOT FALSE");
+  cases.push("decimal > 'u' AND decimal LIKE 't%'");
+  cases.push("decimal > 'u' AND UPPER(decimal) LIKE 'T%'");
+  cases.push("decimal < '1' AND UPPER(decimal) LIKE '1%'");
+  cases.push("(decimal LIKE '1%') IS NULL");
 
   for (const [s1, s2, s3, op1, op2] of getPermutations(
     STRING_VALUES.filter((s) => s),
@@ -103,9 +102,9 @@ void test("minimize", async () => {
     cases.push(`string > "${s1}" AND string < '${s2}'`);
 
   for (const c of cases) {
-    const res1 = await query(c);
+    const res1 = query(c);
     const min = minimize(Expression.parse(c), true).toString();
-    const res2 = await query(min);
+    const res2 = query(min);
     assert.strictEqual(setsEqual(res1, res2), true);
   }
 
@@ -115,12 +114,18 @@ void test("minimize", async () => {
       "CASE WHEN decimal = 1 AND decimal = 2 THEN string ELSE decimal END",
       "decimal",
     ],
+    ["string IS NULL AND UPPER(string) IS NOT NULL", "FALSE"],
+    ["(decimal LIKE '1%') IS NULL OR decimal IS NOT NULL", "TRUE"],
+    [
+      "(UPPER(string) LIKE 'A%') IS NULL OR string IS NULL",
+      '(UPPER(string) LIKE "A%") IS NULL',
+    ],
   ];
   for (const [input, output] of valueCases)
     assert.strictEqual(minimize(Expression.parse(input)).toString(), output);
 });
 
-void test("unionDiff", async () => {
+void test("unionDiff", () => {
   const cases = [
     "true",
     "decimal > 0",
@@ -130,11 +135,11 @@ void test("unionDiff", async () => {
   ];
 
   for (const [c1, c2] of getPermutations(cases, cases)) {
-    const res1 = await query(c1);
-    const res2 = await query(c2);
+    const res1 = query(c1);
+    const res2 = query(c2);
     const [union, diff] = unionDiff(Expression.parse(c1), Expression.parse(c2));
-    const res3 = await query(union.toString());
-    const res4 = await query(diff.toString());
+    const res3 = query(union.toString());
+    const res4 = query(diff.toString());
 
     const unionSet = new Set([...res1, ...res2]);
     const diffSet = new Set(Array.from(res2).filter((r) => !res1.has(r)));
@@ -144,7 +149,7 @@ void test("unionDiff", async () => {
   }
 });
 
-void test("covers", async () => {
+void test("covers", () => {
   assert.strictEqual(
     covers(Expression.parse("false"), Expression.parse("false")),
     true,
@@ -185,8 +190,8 @@ void test("covers", async () => {
   ];
 
   for (const [c1, c2] of cases) {
-    const res1 = await query(c1);
-    const res2 = await query(c2);
+    const res1 = query(c1);
+    const res2 = query(c2);
     const coversResult = covers(Expression.parse(c1), Expression.parse(c2));
     const actuallyCovers = Array.from(res2).every((r) => res1.has(r));
 
@@ -258,7 +263,7 @@ void test("LIKE-Compare DC set with range operators", () => {
   );
 });
 
-void test("subtract returns same result as unionDiff diff", async () => {
+void test("subtract returns same result as unionDiff diff", () => {
   const cases = [
     "true",
     "decimal > 0",
@@ -268,10 +273,10 @@ void test("subtract returns same result as unionDiff diff", async () => {
   ];
 
   for (const [c1, c2] of getPermutations(cases, cases)) {
-    const res1 = await query(c1);
-    const res2 = await query(c2);
+    const res1 = query(c1);
+    const res2 = query(c2);
     const diffExpr = subtract(Expression.parse(c1), Expression.parse(c2));
-    const resDiff = await query(diffExpr.toString());
+    const resDiff = query(diffExpr.toString());
 
     const expectedDiff = new Set(Array.from(res2).filter((r) => !res1.has(r)));
     assert.strictEqual(
@@ -282,7 +287,7 @@ void test("subtract returns same result as unionDiff diff", async () => {
   }
 });
 
-void test("areEquivalent", async () => {
+void test("areEquivalent", () => {
   // Equivalent expressions
   assert.strictEqual(
     areEquivalent(Expression.parse("true"), Expression.parse("true")),

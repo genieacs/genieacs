@@ -1,12 +1,14 @@
 import Expression, { Value } from "../expression.ts";
 import { checkLikeEscape, likeMatches } from "./parser.ts";
 
+// Values of different types order as MongoDB sorts them
+export const TYPE_ORDER = ["number", "string", "boolean"];
+
 export function compare(l: Expression.Literal, r: Expression.Literal): number {
-  let a = l.value!;
-  let b = r.value!;
-  if (typeof a === "boolean") a = +a;
-  if (typeof b === "boolean") b = +b;
-  if (typeof a !== typeof b) return typeof a === "string" ? 1 : -1;
+  const a = l.value!;
+  const b = r.value!;
+  if (typeof a !== typeof b)
+    return TYPE_ORDER.indexOf(typeof a) - TYPE_ORDER.indexOf(typeof b);
   // Rounding keeps the order, so only a fraction equal as a float can differ
   if (
     a === b &&
@@ -57,17 +59,6 @@ export function toNumber(a: Value): number | null {
 // Infinity isn't a value, so overflow stops at the largest number
 export function clamp(n: number): number {
   return Math.min(Math.max(n, -Number.MAX_VALUE), Number.MAX_VALUE);
-}
-
-function toString(a: boolean | number | string): string {
-  switch (typeof a) {
-    case "string":
-      return a;
-    case "number":
-      return a.toString();
-    case "boolean":
-      return (+a).toString();
-  }
 }
 
 const BOOLEAN_OPERATORS = new Set([
@@ -216,24 +207,26 @@ export function reduce(exp: Expression): Expression {
         exp.left instanceof Expression.Literal &&
         exp.right instanceof Expression.Literal
       ) {
-        const a = toString(exp.left.value!);
-        const b = toString(exp.right.value!);
+        const a = String(exp.left.value);
+        const b = String(exp.right.value);
         return new Expression.Literal(a + b);
       }
     } else if (exp.operator === "LIKE" || exp.operator === "NOT LIKE") {
       const esc = exp instanceof Expression.Like ? exp.escape : undefined;
+      // Strings only, as nothing converts implicitly
       for (const e of [exp.left, exp.right, esc])
-        if (e instanceof Expression.Literal && e.value == null) return e;
+        if (e instanceof Expression.Literal && typeof e.value !== "string")
+          return new Expression.Literal(null);
       if (!esc || esc instanceof Expression.Literal) {
-        const e = esc && toString(esc.value!);
+        const e = esc?.value as string | undefined;
         // Not one character, so invalid whatever the pattern
         if (e !== undefined && e.length !== 1)
           return new Expression.Literal(null);
         if (exp.right instanceof Expression.Literal) {
-          const pat = toString(exp.right.value!);
+          const pat = exp.right.value as string;
           try {
             if (exp.left instanceof Expression.Literal) {
-              const res = likeMatches(pat, toString(exp.left.value!), e);
+              const res = likeMatches(pat, exp.left.value as string, e);
               return new Expression.Literal(res === (exp.operator === "LIKE"));
             }
             // Invalid whatever the value
@@ -256,16 +249,16 @@ export function reduce(exp: Expression): Expression {
       if (args.length !== exp.args.length)
         return new Expression.FunctionCall("COALESCE", args);
     } else if (exp.name === "UPPER") {
-      if (exp.args[0] instanceof Expression.Literal) {
-        if (exp.args[0].value == null) return exp.args[0];
-        const a = toString(exp.args[0].value);
-        return new Expression.Literal(a.toUpperCase());
+      const a = exp.args[0];
+      if (a instanceof Expression.Literal) {
+        if (typeof a.value !== "string") return new Expression.Literal(null);
+        return new Expression.Literal(a.value.toUpperCase());
       }
     } else if (exp.name === "LOWER") {
-      if (exp.args[0] instanceof Expression.Literal) {
-        if (exp.args[0].value == null) return exp.args[0];
-        const a = toString(exp.args[0].value);
-        return new Expression.Literal(a.toLowerCase());
+      const a = exp.args[0];
+      if (a instanceof Expression.Literal) {
+        if (typeof a.value !== "string") return new Expression.Literal(null);
+        return new Expression.Literal(a.value.toLowerCase());
       }
     } else if (exp.name === "ROUND") {
       let p = 0;
@@ -296,7 +289,7 @@ export function reduce(exp: Expression): Expression {
         if (typeof v === "number") return exp.operand;
         return new Expression.Literal(toNumber(v));
       }
-      if (exp.type === "STRING") return new Expression.Literal(toString(v));
+      if (exp.type === "STRING") return new Expression.Literal(String(v));
       return new Expression.Literal(!!v);
     }
     if (exp.type === "BOOLEAN" && isBoolean(exp.operand)) return exp.operand;
