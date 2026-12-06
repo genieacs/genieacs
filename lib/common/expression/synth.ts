@@ -1,7 +1,11 @@
 import { espresso, complement, tautology } from "espresso-iisojs";
 import Expression from "../expression.ts";
 import { likeMatches, parseLikePattern } from "./parser.ts";
-import { compare as compareValues, reduce } from "./evaluate.ts";
+import {
+  compare as compareValues,
+  compareStrings,
+  reduce,
+} from "./evaluate.ts";
 import normalize from "./normalize.ts";
 
 type Minterm = number[];
@@ -680,7 +684,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
 
             const ltVar = this.getVar(compare);
 
-            if (rhs <= prefix) {
+            if (compareStrings(rhs, prefix) <= 0) {
               dcSet.push([(ltVar << 2) ^ 3, (likeVar << 2) ^ 3]);
             }
           }
@@ -694,7 +698,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
 
               const gtVar = this.getVar(compare);
 
-              if (rhs >= upperBound) {
+              if (compareStrings(rhs, upperBound) >= 0) {
                 dcSet.push([(gtVar << 2) ^ 3, (likeVar << 2) ^ 3]);
               }
             }
@@ -891,12 +895,13 @@ export function createSynthContext(): SynthContext {
 function getLikePrefixUpperBound(prefix: string): string | null {
   if (!prefix) return null;
 
+  // The next code unit in compareStrings() order: up to U+D7FF, U+E000 to
+  // U+FFFF, then the surrogates
   for (let i = prefix.length - 1; i >= 0; i--) {
-    const charCode = prefix.charCodeAt(i);
-    // 0x10ffff is max Unicode code point; sufficient for practical strings
-    if (charCode < 0x10ffff) {
-      return prefix.slice(0, i) + String.fromCodePoint(charCode + 1);
-    }
+    const c = prefix.charCodeAt(i);
+    if (c === 0xdfff) continue;
+    const next = c === 0xd7ff ? 0xe000 : c === 0xffff ? 0xd800 : c + 1;
+    return prefix.slice(0, i) + String.fromCharCode(next);
   }
   return null;
 }

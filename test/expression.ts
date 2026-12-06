@@ -66,6 +66,15 @@ void test("evaluate values of different types", () => {
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
 });
 
+void test("evaluate strings in code point order", () => {
+  const cases = [
+    ["'\uFFFD' < '😀'", "TRUE"],
+    ["'\uFFFF' < '\u{10000}'", "TRUE"],
+  ];
+  for (const [input, output] of cases)
+    assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
+});
+
 void test("evaluate IS TRUE and IS FALSE", () => {
   const cases = [
     ["NULL IS TRUE", "FALSE"],

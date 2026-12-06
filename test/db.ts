@@ -191,6 +191,7 @@ void test("toMongoQuery", async () => {
       "Events.Inform + 300000 > 1657844403524",
       { _lastInform: { $gt: { $date: "2022-07-15T00:15:03.524Z" } } },
     ],
+    ["Param1 > '😀' AND Param1 < '\uFFFD'", false],
     ["Param1 = 1 / 3", false],
     ["Param1 <> 1 / 3", { "Param1._value": { $ne: null } }],
     [

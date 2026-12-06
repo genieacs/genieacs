@@ -515,7 +515,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         const isType = this.getVar(new MongoClauseType(parameter, type));
         const values = new Set(clauses3.map((c) => c.value));
         const valuesSorted = Array.from(values).sort((a, b) =>
-          a > b ? 1 : -1,
+          compare(new Expression.Literal(a), new Expression.Literal(b)),
         );
         for (const [i, v] of valuesSorted.entries()) {
           const eq = this.getVar(

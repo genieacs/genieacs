@@ -4,6 +4,23 @@ import { checkLikeEscape, likeMatches } from "./parser.ts";
 // Values of different types order as MongoDB sorts them
 export const TYPE_ORDER = ["number", "string", "boolean"];
 
+// By code point, as MongoDB and UTF-8 order strings, while UTF-16 puts
+// U+10000 and up (surrogate pairs) below U+E000 to U+FFFF
+export function compareStrings(a: string, b: string): number {
+  const n = Math.min(a.length, b.length);
+  for (let i = 0; i < n; ++i) {
+    let x = a.charCodeAt(i);
+    let y = b.charCodeAt(i);
+    if (x === y) continue;
+    if (x >= 0xd800 && y >= 0xd800) {
+      x += x < 0xe000 ? 0x2000 : -0x800;
+      y += y < 0xe000 ? 0x2000 : -0x800;
+    }
+    return x < y ? -1 : 1;
+  }
+  return Math.sign(a.length - b.length);
+}
+
 export function compare(l: Expression.Literal, r: Expression.Literal): number {
   const a = l.value!;
   const b = r.value!;
@@ -19,6 +36,7 @@ export function compare(l: Expression.Literal, r: Expression.Literal): number {
     const [p, q] = [x.numerator * y.denominator, y.numerator * x.denominator];
     return p > q ? 1 : p < q ? -1 : 0;
   }
+  if (typeof a === "string") return compareStrings(a, b as string);
   return a > b ? 1 : a < b ? -1 : 0;
 }
 

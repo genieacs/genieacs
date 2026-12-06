@@ -84,6 +84,10 @@ void test("minimize", () => {
   cases.push("(decimal LIKE '1%') IS NULL");
   cases.push("string > 'B' AND UPPER(string) LIKE 'A%'");
   cases.push("(string || 'ſ') LIKE 'ſ%' AND UPPER(string || 'ſ') LIKE 'S%'");
+  cases.push(
+    "('\uFFFD' || string) < '😀' AND ('\uFFFD' || string) LIKE '\uFFFD%'",
+  );
+  cases.push("('👍🏿' || string) > '👍🏿' AND ('👍🏿' || string) LIKE '👍🏿%'");
 
   for (const [s1, s2, s3, op1, op2] of getPermutations(
     STRING_VALUES.filter((s) => s),
