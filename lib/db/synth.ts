@@ -259,7 +259,8 @@ class MongoClauseLike extends MongoClause {
   constructor(
     public readonly parameter: string,
     public readonly pattern: string[],
-    public readonly caseSensitive: boolean,
+    // UPPER or LOWER on the parameter, if any
+    public readonly fn?: string,
   ) {
     super();
   }
@@ -290,7 +291,7 @@ class MongoClauseLike extends MongoClause {
     // \z, as $ also matches before a final newline
     const end = last == null ? "\\z" : last.length ? `.*${re(last)}\\z` : "";
     const pattern = `^${re(parts[0])}${middle.join("")}${end}`;
-    const options = this.caseSensitive ? "s" : "is";
+    const options = this.fn ? "is" : "s";
     if (truthy) {
       return { [this.parameter]: { $regularExpression: { options, pattern } } };
     } else {
@@ -473,7 +474,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       const text = pattern.join("");
 
       let p = exp.left;
-      let caseSensitive = true;
+      let fn: string | undefined;
       let contradiction = false;
       if (
         p instanceof Expression.FunctionCall &&
@@ -481,7 +482,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       ) {
         const t = p.name === "UPPER" ? text.toUpperCase() : text.toLowerCase();
         contradiction = t !== text;
-        caseSensitive = false;
+        fn = p.name;
         p = p.args[0];
       }
 
@@ -490,7 +491,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       // Letters the function can't give, so false for any string
       if (contradiction)
         return truthy ? [] : [[(this.getVar(typeClause) << 1) ^ 1]];
-      const c = new MongoClauseLike(param, pattern, caseSensitive);
+      const c = new MongoClauseLike(param, pattern, fn);
       if (truthy) return [[(this.getVar(c) << 1) ^ 1]];
       const r = [[this.getVar(c) << 1, (this.getVar(typeClause) << 1) ^ 1]];
       return r;
@@ -592,29 +593,21 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
           dcSet.push([(this.getVar(l1) << 1) ^ 1, (isType << 1) ^ 0]);
           for (let i2 = i1 + 1; i2 < likes.length; ++i2) {
             const l2 = likes[i2];
-            let p1 = l1.pattern;
-            let p2 = l2.pattern;
-            if (!l1.caseSensitive || !l2.caseSensitive) {
-              p1 = p1.map((c) => c.toLowerCase());
-              p2 = p2.map((c) => c.toLowerCase());
-            }
+            // Only with the same function, as in the synth
+            if (l2.fn !== l1.fn) continue;
+            const p1 = l1.pattern;
+            const p2 = l2.pattern;
             if (likeDisjoint(p1, p2)) {
               dcSet.push([
                 (this.getVar(l1) << 1) ^ 1,
                 (this.getVar(l2) << 1) ^ 1,
               ]);
-            } else if (
-              (!l1.caseSensitive || l2.caseSensitive) &&
-              likeImplies(p1, p2)
-            ) {
+            } else if (likeImplies(p1, p2)) {
               dcSet.push([
                 (this.getVar(l1) << 1) ^ 0,
                 (this.getVar(l2) << 1) ^ 1,
               ]);
-            } else if (
-              (!l2.caseSensitive || l1.caseSensitive) &&
-              likeImplies(p2, p1)
-            ) {
+            } else if (likeImplies(p2, p1)) {
               dcSet.push([
                 (this.getVar(l1) << 1) ^ 1,
                 (this.getVar(l2) << 1) ^ 0,

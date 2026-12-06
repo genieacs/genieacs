@@ -602,19 +602,17 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
         }
         for (let i2 = i1 + 1; i2 < clauses.length; ++i2) {
           const l2 = clauses[i2];
-          if (l2.contradiction) continue;
-          let p1 = l1.pattern;
-          let p2 = l2.pattern;
-          if (l1.fn || l2.fn) {
-            p1 = p1.map((c) => c.toLowerCase());
-            p2 = p2.map((c) => c.toLowerCase());
-          }
+          // Only with the same function, as case mapping isn't char for char
+          // ('ß' is 'SS' in upper case) nor one-to-one ('ſ' and 's' are 'S')
+          if (l2.contradiction || l2.fn !== l1.fn) continue;
+          const p1 = l1.pattern;
+          const p2 = l2.pattern;
           if (likeDisjoint(p1, p2)) {
             dcSet.push([
               (this.getVar(l1) << 2) ^ 3,
               (this.getVar(l2) << 2) ^ 3,
             ]);
-          } else if ((l1.fn || !l2.fn) && likeImplies(p1, p2)) {
+          } else if (likeImplies(p1, p2)) {
             dcSet.push([
               (this.getVar(l1) << 2) ^ 2,
               (this.getVar(l2) << 2) ^ 3,
@@ -623,7 +621,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
               (this.getVar(l1) << 2) ^ 1,
               (this.getVar(l2) << 2) ^ 0,
             ]);
-          } else if ((l2.fn || !l1.fn) && likeImplies(p2, p1)) {
+          } else if (likeImplies(p2, p1)) {
             dcSet.push([
               (this.getVar(l1) << 2) ^ 3,
               (this.getVar(l2) << 2) ^ 2,
@@ -645,10 +643,6 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
       for (const like of likeGroup) {
         const likeVar = this.getVar(like);
         if (like.contradiction) continue;
-
-        const pattern = like.fn
-          ? like.pattern.map((c) => c.toLowerCase())
-          : like.pattern;
 
         for (const compare of compareGroupAll.filter((c) => c.op === "=")) {
           const rhs = compare.rhs.value;
@@ -673,8 +667,9 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
           }
         }
 
-        // Prefix patterns like 'abc%' match strings in range [prefix, upperBound)
-        const prefix = getPureLikePrefix(pattern);
+        // Prefix patterns like 'abc%' match strings in range [prefix, upperBound),
+        // but not through UPPER or LOWER, as changing case doesn't keep the order
+        const prefix = !like.fn && getPureLikePrefix(like.pattern);
         if (prefix) {
           const upperBound = getLikePrefixUpperBound(prefix);
 
@@ -683,10 +678,9 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
             const rhs = compare.rhs.value;
             if (typeof rhs !== "string") continue;
 
-            const value = like.fn ? rhs.toLowerCase() : rhs;
             const ltVar = this.getVar(compare);
 
-            if (value <= prefix) {
+            if (rhs <= prefix) {
               dcSet.push([(ltVar << 2) ^ 3, (likeVar << 2) ^ 3]);
             }
           }
@@ -698,10 +692,9 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
               const rhs = compare.rhs.value;
               if (typeof rhs !== "string") continue;
 
-              const value = like.fn ? rhs.toLowerCase() : rhs;
               const gtVar = this.getVar(compare);
 
-              if (value >= upperBound) {
+              if (rhs >= upperBound) {
                 dcSet.push([(gtVar << 2) ^ 3, (likeVar << 2) ^ 3]);
               }
             }

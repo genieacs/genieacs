@@ -149,6 +149,21 @@ void test("toMongoQuery", async () => {
       { "Param1._value": { $not: { $gte: "" } } },
     ],
     [
+      "Param1 LIKE 'ſ%' AND UPPER(Param1) LIKE 'S%'",
+      {
+        "Param1._value": {
+          $regularExpression: { options: "is", pattern: "^S" },
+        },
+        $and: [
+          {
+            "Param1._value": {
+              $regularExpression: { options: "s", pattern: "^ſ" },
+            },
+          },
+        ],
+      },
+    ],
+    [
       "Param1 <> 'value2' OR NOT (Param2 = 'value1' OR Param1 < 'value2')",
       {
         $or: [
