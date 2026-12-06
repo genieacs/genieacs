@@ -677,21 +677,12 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
             continue loop;
           }
 
-          let src = value;
-          let dst = dest[param];
+          const src = value;
+          const dst = dest[param];
           if (Object.getPrototypeOf(src).constructor !== Object) continue;
           if (Object.getPrototypeOf(dst).constructor !== Object) continue;
-          let srcKeys = Object.keys(src);
-          let dstKeys = Object.keys(dst);
-
-          if ([...srcKeys, ...dstKeys].every((k) => k === "$not")) {
-            src = src["$not"];
-            dst = dst["$not"];
-            if (Object.getPrototypeOf(src).constructor !== Object) continue;
-            if (Object.getPrototypeOf(dst).constructor !== Object) continue;
-            srcKeys = Object.keys(src);
-            dstKeys = Object.keys(dst);
-          }
+          const srcKeys = Object.keys(src);
+          const dstKeys = Object.keys(dst);
 
           if (srcKeys.some((k) => dstKeys.includes(k))) continue;
 

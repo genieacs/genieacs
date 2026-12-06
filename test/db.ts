@@ -217,6 +217,13 @@ void test("toMongoQuery", async () => {
         },
       },
     ],
+    [
+      "UPPER(Param1) IS NULL OR Param1 = 'value'",
+      {
+        "Param1._value": { $not: { $gt: "value" } },
+        $and: [{ "Param1._value": { $not: { $lt: "value" } } }],
+      },
+    ],
   ];
 
   for (const [expStr, expect] of queries) {
