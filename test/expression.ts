@@ -62,6 +62,8 @@ void test("evaluate values of different types", () => {
     ["TRUE NOT LIKE 't%'", "NULL"],
     ["'1' LIKE 1", "NULL"],
     ["UPPER(TRUE)", "NULL"],
+    ["'a' || 1", "NULL"],
+    ["TRUE || 'a'", "NULL"],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);

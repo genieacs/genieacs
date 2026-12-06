@@ -78,8 +78,8 @@ function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
     if (exp.operator.startsWith("IS ")) return;
     yield* findIsNullDeps(exp.operand);
   } else if (exp instanceof Expression.Binary) {
-    // Also NULL for an operand that isn't a string, or an invalid escape
-    if (exp.operator === "LIKE" || exp.operator === "NOT LIKE") yield exp;
+    // Also NULL for an operand that isn't a string, or an invalid LIKE escape
+    if (["LIKE", "NOT LIKE", "||"].includes(exp.operator)) yield exp;
     // Also NULL for a zero divisor or a string that isn't a number
     else if (["+", "-", "*", "/", "%"].includes(exp.operator)) yield exp;
     // Not NULL wherever an operand is, as FALSE AND NULL is FALSE

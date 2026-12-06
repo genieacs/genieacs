@@ -148,6 +148,8 @@ export function typedOperands(exp: Expression): [Expression, string][] | null {
   if (exp instanceof Expression.FunctionCall && exp.args.length === 1) {
     if (!["UPPER", "LOWER"].includes(exp.name)) type = asType(exp);
     operands = exp.args;
+  } else if (exp instanceof Expression.Binary && exp.operator === "||") {
+    operands = [exp.left, exp.right];
   } else if (
     exp instanceof Expression.Like &&
     exp.right instanceof Expression.Literal &&
@@ -271,18 +273,17 @@ export function reduce(exp: Expression): Expression {
         return new Expression.Literal(a % d);
       }
     } else if (exp.operator === "||") {
-      if (exp.left instanceof Expression.Literal && exp.left.value == null)
-        return exp.left;
-      if (exp.right instanceof Expression.Literal && exp.right.value == null)
-        return exp.right;
+      // Strings only, as nothing converts implicitly
+      for (const e of [exp.left, exp.right])
+        if (e instanceof Expression.Literal && typeof e.value !== "string")
+          return new Expression.Literal(null);
       if (
         exp.left instanceof Expression.Literal &&
         exp.right instanceof Expression.Literal
-      ) {
-        const a = String(exp.left.value);
-        const b = String(exp.right.value);
-        return new Expression.Literal(a + b);
-      }
+      )
+        return new Expression.Literal(
+          (exp.left.value as string) + (exp.right.value as string),
+        );
     } else if (exp.operator === "LIKE" || exp.operator === "NOT LIKE") {
       const esc = exp instanceof Expression.Like ? exp.escape : undefined;
       // Strings only, as nothing converts implicitly

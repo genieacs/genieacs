@@ -149,6 +149,15 @@ void test("toMongoQuery", async () => {
       { "Param1._value": { $not: { $gte: "" } } },
     ],
     [
+      "(Param1 || Param2) IS NULL",
+      {
+        $or: [
+          { "Param2._value": { $not: { $gte: "" } } },
+          { "Param1._value": { $not: { $gte: "" } } },
+        ],
+      },
+    ],
+    [
       "Param1 LIKE 'ſ%' AND UPPER(Param1) LIKE 'S%'",
       {
         "Param1._value": {

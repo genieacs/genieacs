@@ -138,7 +138,7 @@ void test("unionDiff", () => {
     "true",
     "decimal > 0",
     "decimal > 10",
-    "UPPER(string || decimal) LIKE 'AB10'",
+    "UPPER(string || CAST(decimal AS STRING)) LIKE 'AB10'",
     "COALESCE(string, decimal) = 0",
   ];
 
@@ -276,7 +276,7 @@ void test("subtract returns same result as unionDiff diff", () => {
     "true",
     "decimal > 0",
     "decimal > 10",
-    "UPPER(string || decimal) LIKE 'AB10'",
+    "UPPER(string || CAST(decimal AS STRING)) LIKE 'AB10'",
     "COALESCE(string, decimal) = 0",
   ];
 
