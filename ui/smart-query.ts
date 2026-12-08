@@ -137,6 +137,8 @@ function queryNumber(param: Expression, value: string): Expression | null {
   const v = parseInt(value);
   if (v !== +value) return null;
 
+  // Strings and booleans order after numbers, so >5 would match them all
+  param = new Expression.FunctionCall("AS_NUMBER", [param]);
   return new Expression.Binary(op, param, new Expression.Literal(clamp(v)));
 }
 
@@ -153,6 +155,8 @@ function queryTimestamp(param: Expression, value: string): Expression | null {
   let v = parseInt(value);
   if (v !== +value) v = Date.parse(value);
   if (isNaN(v)) return null;
+  // Strings and booleans order after numbers, so >5 would match them all
+  param = new Expression.FunctionCall("AS_NUMBER", [param]);
   return new Expression.Binary(op, param, new Expression.Literal(clamp(v)));
 }
 
