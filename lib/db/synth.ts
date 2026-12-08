@@ -70,8 +70,9 @@ function getParam(exp: Expression, collection: string): string {
     else if (p === "Events.Registered") return "_registered";
     else if (p === "Events.0_BOOTSTRAP") return "_lastBootstrap";
     else if (p === "Events.1_BOOT") return "_lastBoot";
-    else if (!p.endsWith("._value") && !p.startsWith("Tags."))
-      return `${p}._value`;
+    // Tags are in _tags, which getTagMinterms() queries
+    else if (p.startsWith("Tags.")) throw new Error("Invalid query expression");
+    else if (!p.endsWith("._value")) return `${p}._value`;
   }
 
   return p;
@@ -332,13 +333,20 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
 
   getMinterms(clause: Clause, res: number): number[][] {
     res = res & 0b111;
+    const exp = clause.expression();
+    const tagged = this.getTagMinterms(exp, res);
+    if (tagged) return tagged;
     if (res & (res - 1)) return complement(this.getMinterms(clause, ~res));
 
-    const exp = clause.expression();
     if (res === 0b001) {
       const minterms: number[][] = [];
       for (const dep of clause.getNullables()) {
         const e = dep.operand.expression();
+        const tag = this.getTagMinterms(e, 0b001);
+        if (tag) {
+          minterms.push(...tag);
+          continue;
+        }
         const typed = typedOperands(e);
         if (typed) {
           for (const [o, type] of typed) {
@@ -348,12 +356,6 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
           continue;
         }
         const param = getParam(e, this.collection);
-        if (param.startsWith("Tags.") && this.collection === "devices") {
-          const t = decodeTag(param.slice(5));
-          const c = new MongoClauseArray("_tags", t);
-          minterms.push([this.getVar(c) << 1]);
-          continue;
-        }
         const c = new MongoClauseCompare(param, "$eq", null, "");
         minterms.push([(this.getVar(c) << 1) ^ 1]);
       }
@@ -380,11 +382,11 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         return this.getLikeMinterms(exp.left, rhs.value.split(""), truthy);
       }
 
-      const [param, types] = getField(exp.left, this.collection);
-      const possibleTypes = new Set(types);
-
       if (!(exp.right instanceof Expression.Literal))
         throw new Error(`Right-hand operand must be a literal value`);
+
+      const [param, types] = getField(exp.left, this.collection);
+      const possibleTypes = new Set(types);
 
       const rhs = exp.right.value;
       // A fraction between two floats is above or below the nearest one's
@@ -398,14 +400,6 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
           : 0;
 
       if (exp.operator === "=") {
-        if (param.startsWith("Tags.") && this.collection === "devices") {
-          const t = decodeTag(param.slice(5));
-          const c = new MongoClauseArray("_tags", t);
-          if (!possibleTypes.has("bool") || (rhs === true) !== truthy)
-            return [];
-          return [[(this.getVar(c) << 1) ^ 1]];
-        }
-
         if (!truthy) {
           // Neither equal nor NULL. Through AS_NUMBER() and the like, not NULL
           // is a choice of brackets, so either side of rhs is shorter.
@@ -535,13 +529,38 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
     return [[this.getVar(c) << 1, (this.getVar(typeClause) << 1) ^ 1]];
   }
 
+  // Where exp has a value of res, if a tag is all it reads: a tag is TRUE where
+  // it's in _tags and NULL elsewhere
+  getTagMinterms(exp: Expression, res: number): number[][] | null {
+    if (this.collection !== "devices") return null;
+    const tags = new Set<string>();
+    const values = [true, null].map((v) =>
+      exp.evaluate((e) => {
+        if (!(e instanceof Expression.Parameter)) return e;
+        const p = e.path.toString();
+        if (!p.startsWith("Tags.")) return e;
+        tags.add(p);
+        return new Expression.Literal(v);
+      }),
+    );
+    if (tags.size !== 1) return null;
+    const [inTags, notInTags] = values.map((v) => {
+      if (!(v instanceof Expression.Literal)) return null;
+      return res & (v.value == null ? 0b001 : v.value ? 0b100 : 0b010);
+    });
+    if (inTags == null || notInTags == null) return null;
+    const [tag] = tags;
+    const c = this.getVar(
+      new MongoClauseArray("_tags", decodeTag(tag.slice(5))),
+    );
+    if (inTags && notInTags) return [[]];
+    if (inTags) return [[(c << 1) ^ 1]];
+    if (notInTags) return [[c << 1]];
+    return [];
+  }
+
   // Where the field has none of the types of the expression type
   notType(param: string, types: string[], type: string): number[] {
-    if (param.startsWith("Tags.") && this.collection === "devices") {
-      if (type !== "boolean" || !types.includes("bool")) return [];
-      const c = new MongoClauseArray("_tags", decodeTag(param.slice(5)));
-      return [this.getVar(c) << 1];
-    }
     return TYPE_BRACKETS[TYPE_ORDER.indexOf(type)]
       .filter(([t]) => types.includes(t))
       .map(

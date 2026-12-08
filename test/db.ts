@@ -75,6 +75,9 @@ void test("toMongoQuery", async () => {
     ["Tags.tag1 <> false", { _tags: { $eq: "tag1" } }],
     ["Tags.tag1 IS NULL", { _tags: { $ne: "tag1" } }],
     ["Tags.tag1 = 123", false],
+    ["Tags.tag1 > 4", { _tags: { $eq: "tag1" } }],
+    ["Tags.tag1 LIKE 't%'", false],
+    ["CAST(Tags.tag1 AS NUMBER) = 1", { _tags: { $eq: "tag1" } }],
     ["Param1 = 'value1'", { "Param1._value": { $eq: "value1" } }],
     [
       "Param1 <> 'value1'",
@@ -290,6 +293,7 @@ void test("toMongoQuery", async () => {
         ],
       },
     ],
+    ["NOT Tags.tag1", false],
   ];
 
   for (const [expStr, expect] of queries) {
