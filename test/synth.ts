@@ -128,6 +128,14 @@ void test("minimize", () => {
       "(UPPER(string) LIKE 'A%') IS NULL OR string IS NULL",
       '(UPPER(string) LIKE "A%") IS NULL',
     ],
+    ["AS_NUMBER(decimal) > 4 AND decimal < 3", "FALSE"],
+    ["AS_NUMBER(decimal) > 4 OR decimal > 4", "decimal > 4"],
+    ["decimal < 3 AND AS_NUMBER(decimal) IS NOT NULL", "decimal < 3"],
+    [
+      "AS_NUMBER(string) IS NOT NULL AND AS_STRING(string) IS NOT NULL",
+      "FALSE",
+    ],
+    ["(string LIKE 'a%') IS NOT NULL AND string = 5", "FALSE"],
   ];
   for (const [input, output] of valueCases)
     assert.strictEqual(minimize(Expression.parse(input)).toString(), output);

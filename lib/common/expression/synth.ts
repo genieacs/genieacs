@@ -2,10 +2,12 @@ import { espresso, complement, tautology } from "espresso-iisojs";
 import Expression from "../expression.ts";
 import { likeMatches, parseLikePattern } from "./parser.ts";
 import {
+  TYPE_ORDER,
   asType,
   compare as compareValues,
   compareStrings,
   reduce,
+  typedOperands,
 } from "./evaluate.ts";
 import normalize from "./normalize.ts";
 
@@ -538,10 +540,71 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
 
     const whitelist = new Set([...minterms.flat()].map((v) => v >> 2));
 
+    // AS_NUMBER(x) and the like are TRUE or FALSE as x is where not NULL
+    for (const v of [...whitelist]) {
+      const c = this.getClause(v);
+      if (!(c instanceof Clause.Compare) || !asType(c.lhs.expression()))
+        continue;
+      const [arg] = (c.lhs.expression() as Expression.FunctionCall).args;
+      const x = this.getVar(
+        new Clause.Compare(new Clause.Exp(arg), c.op, c.rhs),
+      );
+      dcSet.push([(v << 2) ^ 3, (x << 2) ^ 2], [(v << 2) ^ 1, (x << 2) ^ 0]);
+      whitelist.add(x);
+    }
+
     const allClauses = [...whitelist].map((v) => this.getClause(v));
     const comparisons = allClauses.filter(
       (c) => c instanceof Clause.Compare,
     ) as Clause.Compare[];
+
+    // The IS NULL of each operation that needs x to have a type, by x
+    const typed = new Map<string, Map<number, number>>();
+    for (const v of whitelist) {
+      const c = this.getClause(v)!;
+      for (const n of c instanceof Clause.IsNull ? [c] : c.getNullables()) {
+        const t = typedOperands(n.operand.expression());
+        if (t?.length !== 1) continue;
+        const key = t[0][0].toString(true);
+        if (!typed.has(key)) typed.set(key, new Map());
+        typed.get(key)!.set(this.getVar(n), TYPE_ORDER.indexOf(t[0][1]));
+      }
+    }
+
+    // Not NULL only where x has the type, which the type order relates to
+    // comparisons on x
+    for (const [key, nulls] of typed) {
+      const entries = [...nulls];
+      for (const [i, [n1, t1]] of entries.entries()) {
+        for (const [n2, t2] of entries.slice(i + 1)) {
+          if (t1 !== t2) dcSet.push([(n1 << 2) ^ 2, (n2 << 2) ^ 2]);
+          else
+            dcSet.push(
+              [(n1 << 2) ^ 2, (n2 << 2) ^ 3],
+              [(n1 << 2) ^ 3, (n2 << 2) ^ 2],
+            );
+        }
+      }
+      for (const c of comparisons) {
+        if (c.lhs.toString() !== key) continue;
+        const x = this.getVar(c);
+        const t = TYPE_ORDER.indexOf(typeof c.rhs.value);
+        // Where TRUE, and where FALSE, x's type is from lo to hi in type order
+        const ranges = {
+          "=": [t, t, 0, 2],
+          "<": [0, t, t, 2],
+          ">": [t, 2, 0, t],
+        }[c.op];
+        for (const i of [0, 1]) {
+          const [lo, hi] = ranges.slice(i * 2);
+          const lit = (x << 2) ^ (i ? 1 : 3);
+          for (const [n, u] of nulls) {
+            if (u < lo || u > hi) dcSet.push([(n << 2) ^ 2, lit]);
+            else if (lo === hi) dcSet.push([(n << 2) ^ 3, lit]);
+          }
+        }
+      }
+    }
 
     // Comparisons
     for (const [, clauses] of groupBy(comparisons, (c) => c.lhs.toString())) {
