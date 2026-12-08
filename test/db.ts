@@ -137,14 +137,6 @@ void test("toMongoQuery", async () => {
       },
     ],
     [
-      "LOWER(Param1) LIKE 'value'",
-      {
-        "Param1._value": {
-          $regularExpression: { options: "is", pattern: "^value\\z" },
-        },
-      },
-    ],
-    [
       "CASEFOLD(Param1) LIKE 'value'",
       {
         "Param1._value": {
@@ -175,10 +167,10 @@ void test("toMongoQuery", async () => {
       },
     ],
     [
-      "Param1 LIKE 'ſ%' AND UPPER(Param1) LIKE 'S%'",
+      "Param1 LIKE 'ſ%' AND CASEFOLD(Param1) LIKE 's%'",
       {
         "Param1._value": {
-          $regularExpression: { options: "is", pattern: "^S" },
+          $regularExpression: { options: "is", pattern: "^s" },
         },
         $and: [
           {
@@ -305,6 +297,10 @@ void test("toMongoQuery", async () => {
     ["CAST(Param1 AS NUMBER) > 4", "Invalid query expression"],
     ["Param1 + 1 > 5", "Invalid query expression"],
     ["CASEFOLD(Param1) > 'a'", "Invalid query expression"],
+    [
+      "LOWER(Param1) LIKE 'value'",
+      "Use CASEFOLD() rather than UPPER() or LOWER() with LIKE",
+    ],
   ];
 
   for (const [expStr, err] of failQueries) {

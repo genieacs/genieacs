@@ -1,5 +1,6 @@
 import { filters } from "./config.ts";
 import Expression from "../lib/common/expression.ts";
+import { casefold } from "../lib/common/expression/casefold.ts";
 import { clamp } from "../lib/common/expression/evaluate.ts";
 import { encodeTag } from "../lib/util.ts";
 import Path from "../lib/common/path.ts";
@@ -158,8 +159,8 @@ function queryTimestamp(param: Expression, value: string): Expression | null {
 function queryString(param: Expression, value: string): Expression {
   return new Expression.Like(
     "LIKE",
-    new Expression.FunctionCall("LOWER", [param]),
-    new Expression.Literal(value.toLowerCase()),
+    new Expression.FunctionCall("CASEFOLD", [param]),
+    new Expression.Literal(casefold(value)),
   );
 }
 
@@ -204,7 +205,7 @@ function queryMac(param: Expression, value: string): Expression | null {
     );
   }
 
-  param = new Expression.FunctionCall("LOWER", [param]);
+  param = new Expression.FunctionCall("CASEFOLD", [param]);
   return Expression.or(
     new Expression.Like(
       "LIKE",

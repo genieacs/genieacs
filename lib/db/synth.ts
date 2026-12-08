@@ -11,11 +11,11 @@ import {
   Clause,
 } from "../common/expression/synth.ts";
 import normalize from "../common/expression/normalize.ts";
+import { casefold } from "../common/expression/casefold.ts";
 import {
   CASE_FUNCTIONS,
   TYPE_ORDER,
   asType,
-  changeCase,
   compare,
   typedOperands,
 } from "../common/expression/evaluate.ts";
@@ -280,8 +280,8 @@ class MongoClauseLike extends MongoClause {
   constructor(
     public readonly parameter: string,
     public readonly pattern: string[],
-    // UPPER, LOWER or CASEFOLD on the parameter, if any
-    public readonly fn?: string,
+    // Whether it matches CASEFOLD() of the parameter
+    public readonly folded: boolean,
   ) {
     super();
   }
@@ -312,7 +312,7 @@ class MongoClauseLike extends MongoClause {
     // \z, as $ also matches before a final newline
     const end = last == null ? "\\z" : last.length ? `.*${re(last)}\\z` : "";
     const pattern = `^${re(parts[0])}${middle.join("")}${end}`;
-    const options = this.fn ? "is" : "s";
+    const options = this.folded ? "is" : "s";
     if (truthy) {
       return { [this.parameter]: { $regularExpression: { options, pattern } } };
     } else {
@@ -503,29 +503,34 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
     }
   }
 
-  // Where exp, a parameter or UPPER(), LOWER() or CASEFOLD() of one, matches a
-  // parsed LIKE pattern
+  // Where exp, a parameter or CASEFOLD() of one, matches a parsed LIKE pattern
   getLikeMinterms(
     exp: Expression,
     pattern: string[],
     truthy: boolean,
   ): number[][] {
-    let fn: string | undefined;
+    let folded = false;
     if (
       exp instanceof Expression.FunctionCall &&
       CASE_FUNCTIONS.includes(exp.name)
     ) {
-      fn = exp.name;
+      // A regex with the i flag folds case, which UPPER() and LOWER() don't
+      // quite do ('ß' is 'SS' in upper case)
+      if (exp.name !== "CASEFOLD")
+        throw new Error(
+          "Use CASEFOLD() rather than UPPER() or LOWER() with LIKE",
+        );
+      folded = true;
       exp = exp.args[0];
     }
     const param = getParam(exp, this.collection);
     const typeClause = new MongoClauseCompare(param, "$gte", "", "string");
-    // Letters the function can't give, so false for any string. Case is
-    // checked without the escape characters.
+    // Letters CASEFOLD() can't give, so false for any string. Case is checked
+    // without the escape characters.
     const text = pattern.join("");
-    if (fn && changeCase(fn, text) !== text)
+    if (folded && casefold(text) !== text)
       return truthy ? [] : [[(this.getVar(typeClause) << 1) ^ 1]];
-    const c = new MongoClauseLike(param, pattern, fn);
+    const c = new MongoClauseLike(param, pattern, folded);
     if (truthy) return [[(this.getVar(c) << 1) ^ 1]];
     return [[this.getVar(c) << 1, (this.getVar(typeClause) << 1) ^ 1]];
   }
@@ -637,8 +642,8 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
           dcSet.push([(this.getVar(l1) << 1) ^ 1, (isType << 1) ^ 0]);
           for (let i2 = i1 + 1; i2 < likes.length; ++i2) {
             const l2 = likes[i2];
-            // Only with the same function, as in the synth
-            if (l2.fn !== l1.fn) continue;
+            // Only both or neither through CASEFOLD(), as in the synth
+            if (l2.folded !== l1.folded) continue;
             const p1 = l1.pattern;
             const p2 = l2.pattern;
             if (likeDisjoint(p1, p2)) {
