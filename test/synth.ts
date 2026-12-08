@@ -88,6 +88,8 @@ void test("minimize", () => {
     "('\uFFFD' || string) < '😀' AND ('\uFFFD' || string) LIKE '\uFFFD%'",
   );
   cases.push("('👍🏿' || string) > '👍🏿' AND ('👍🏿' || string) LIKE '👍🏿%'");
+  cases.push("AS_NUMBER(decimal) <> 0 OR AS_STRING(string) > 'a'");
+  cases.push("AS_BOOLEAN(decimal) = FALSE OR AS_NUMBER(decimal) IS NULL");
 
   for (const [s1, s2, s3, op1, op2] of getPermutations(
     STRING_VALUES.filter((s) => s),

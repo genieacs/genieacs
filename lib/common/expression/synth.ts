@@ -2,6 +2,7 @@ import { espresso, complement, tautology } from "espresso-iisojs";
 import Expression from "../expression.ts";
 import { likeMatches, parseLikePattern } from "./parser.ts";
 import {
+  asType,
   compare as compareValues,
   compareStrings,
   reduce,
@@ -89,7 +90,8 @@ function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
     }
   } else if (exp instanceof Expression.FunctionCall) {
     if (exp.name === "NOW") return;
-    else if (["LOWER", "UPPER", "ROUND"].includes(exp.name)) yield exp;
+    else if (["LOWER", "UPPER", "ROUND"].includes(exp.name) || asType(exp))
+      yield exp;
   } else if (exp instanceof Expression.Cast && exp.type !== "NUMBER") {
     yield* findIsNullDeps(exp.operand);
   } else yield exp;
@@ -102,7 +104,9 @@ function nullOperands(exp: Expression): Expression[] {
   if (exp instanceof Expression.Binary)
     return ["AND", "OR"].includes(exp.operator) ? [] : [exp.left, exp.right];
   if (exp instanceof Expression.FunctionCall)
-    return ["LOWER", "UPPER", "ROUND"].includes(exp.name) ? exp.args : [];
+    return ["LOWER", "UPPER", "ROUND"].includes(exp.name) || asType(exp)
+      ? exp.args
+      : [];
   return [];
 }
 

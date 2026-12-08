@@ -47,6 +47,7 @@ void test("evaluate CAST", () => {
     ["TRUE AND a", "CAST(a AS BOOLEAN)"],
     ["NOT NOT a", "CAST(a AS BOOLEAN)"],
     ["TRUE AND a AND b", "a AND b"],
+    ["CAST(UPPER(a) AS STRING)", "UPPER(a)"],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
@@ -61,6 +62,20 @@ void test("evaluate values of different types", () => {
     ["TRUE NOT LIKE 't%'", "NULL"],
     ["'1' LIKE 1", "NULL"],
     ["UPPER(TRUE)", "NULL"],
+  ];
+  for (const [input, output] of cases)
+    assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
+});
+
+void test("evaluate AS_NUMBER, AS_STRING and AS_BOOLEAN", () => {
+  const cases = [
+    ["AS_NUMBER(1 / 3) * 3", "1"],
+    ["AS_NUMBER('1')", "NULL"],
+    ["AS_STRING('1')", '"1"'],
+    ["AS_BOOLEAN(0)", "NULL"],
+    ["AS_STRING(UPPER(a))", "UPPER(a)"],
+    ["AS_NUMBER(a || 'b')", "NULL"],
+    ["AS_BOOLEAN(a)", "AS_BOOLEAN(a)"],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
@@ -118,6 +133,7 @@ void test("evaluate numbers out of range", () => {
 void test("normalize arithmetic in comparisons", () => {
   const cases = [
     ["x + 1 = 5", "CAST(x AS NUMBER) = 4"],
+    ["AS_NUMBER(x) + 1 = 5", "AS_NUMBER(x) = 4"],
     ["x * 1", "CAST(x AS NUMBER)"],
     ["x + 1 > y", "x + 1 > y"],
     ["5 < x", "x > 5"],

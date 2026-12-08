@@ -260,7 +260,7 @@ class Polynomial extends Expression {
     if (!add.length) return new Expression.Literal(0);
     // The arithmetic is gone, but not its conversion to a number
     if (add.length === 1 && this.terms[0].indeterminates.map.has(add[0]))
-      return new Expression.Cast(add[0], "NUMBER");
+      return reduce(new Expression.Cast(add[0], "NUMBER"));
     let addResult = add[add.length - 1];
     for (let i = add.length - 2; i >= 0; --i)
       addResult = new Expression.Binary("+", add[i], addResult);

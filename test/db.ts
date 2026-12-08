@@ -224,6 +224,45 @@ void test("toMongoQuery", async () => {
         $and: [{ "Param1._value": { $not: { $lt: "value" } } }],
       },
     ],
+    [
+      "AS_NUMBER(Param1) > 4",
+      {
+        $or: [
+          { "Param1._value": { $gt: { $date: "1970-01-01T00:00:00.004Z" } } },
+          { "Param1._value": { $gt: 4 } },
+        ],
+      },
+    ],
+    [
+      "AS_NUMBER(Param1) <> 4",
+      {
+        $or: [
+          { "Param1._value": { $gt: { $date: "1970-01-01T00:00:00.004Z" } } },
+          { "Param1._value": { $gt: 4 } },
+          { "Param1._value": { $lt: { $date: "1970-01-01T00:00:00.004Z" } } },
+          { "Param1._value": { $lt: 4 } },
+        ],
+      },
+    ],
+    [
+      "AS_NUMBER(Param1) IS NULL",
+      {
+        "Param1._value": { $not: { $gte: 0 } },
+        $and: [
+          { "Param1._value": { $not: { $lt: 0 } } },
+          {
+            "Param1._value": {
+              $not: { $gte: { $date: "1970-01-01T00:00:00Z" } },
+            },
+          },
+          {
+            "Param1._value": {
+              $not: { $lt: { $date: "1970-01-01T00:00:00Z" } },
+            },
+          },
+        ],
+      },
+    ],
   ];
 
   for (const [expStr, expect] of queries) {

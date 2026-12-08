@@ -99,15 +99,69 @@ const BOOLEAN_OPERATORS = new Set([
   "NOT LIKE",
 ]);
 
-export function isBoolean(exp: Expression): boolean {
+const FUNCTION_TYPES: Record<string, string> = {
+  AS_NUMBER: "number",
+  AS_STRING: "string",
+  AS_BOOLEAN: "boolean",
+  NOW: "number",
+  ROUND: "number",
+  UPPER: "string",
+  LOWER: "string",
+};
+
+// The type AS_NUMBER(), AS_STRING() or AS_BOOLEAN() keeps, giving NULL for
+// any other
+export function asType(exp: Expression): string | null {
+  if (!(exp instanceof Expression.FunctionCall) || exp.args.length !== 1)
+    return null;
+  const m = /^AS_(NUMBER|STRING|BOOLEAN)$/.exec(exp.name);
+  return m ? m[1].toLowerCase() : null;
+}
+
+// Whether every value of exp but NULL has the type
+export function hasType(exp: Expression, type: string): boolean {
   if (exp instanceof Expression.Literal)
-    return exp.value == null || typeof exp.value === "boolean";
+    return exp.value == null || typeof exp.value === type;
   if (exp instanceof Expression.Conditional)
-    return isBoolean(exp.then) && isBoolean(exp.otherwise);
-  if (exp instanceof Expression.Cast) return exp.type === "BOOLEAN";
-  if (exp instanceof Expression.Unary || exp instanceof Expression.Binary)
-    return BOOLEAN_OPERATORS.has(exp.operator);
+    return hasType(exp.then, type) && hasType(exp.otherwise, type);
+  if (exp instanceof Expression.Cast) return exp.type.toLowerCase() === type;
+  if (exp instanceof Expression.FunctionCall) {
+    if (exp.name === "COALESCE") return exp.args.every((a) => hasType(a, type));
+    return FUNCTION_TYPES[exp.name] === type;
+  }
+  if (exp instanceof Expression.Unary || exp instanceof Expression.Binary) {
+    if (BOOLEAN_OPERATORS.has(exp.operator)) return type === "boolean";
+    if (exp.operator === "||") return type === "string";
+    return (
+      type === "number" && ["+", "-", "*", "/", "%"].includes(exp.operator)
+    );
+  }
   return false;
+}
+
+// The operands, each with a type, where exp is NULL exactly where one doesn't
+// have its type, through nested operations that give the type, or null if exp
+// isn't NULL that way
+export function typedOperands(exp: Expression): [Expression, string][] | null {
+  let operands: Expression[] = [];
+  let type: string | null = "string";
+  if (exp instanceof Expression.FunctionCall && exp.args.length === 1) {
+    if (!["UPPER", "LOWER"].includes(exp.name)) type = asType(exp);
+    operands = exp.args;
+  } else if (
+    exp instanceof Expression.Like &&
+    exp.right instanceof Expression.Literal &&
+    (!exp.escape || exp.escape instanceof Expression.Literal)
+  ) {
+    // Else also NULL for an invalid pattern
+    operands = [exp.left];
+  }
+  if (!type || !operands.length) return null;
+  // A constant operand has the type, or reduce() would have made exp NULL
+  return operands.flatMap((o): [Expression, string][] => {
+    if (o instanceof Expression.Literal) return [];
+    return (hasType(o, type) && typedOperands(o)) || [[o, type]];
+  });
 }
 
 export function reduce(exp: Expression): Expression {
@@ -121,7 +175,7 @@ export function reduce(exp: Expression): Expression {
       } else if (exp.operand instanceof Expression.Unary) {
         if (exp.operand.operator === "NOT") {
           const e = exp.operand.operand;
-          return isBoolean(e) ? e : new Expression.Cast(e, "BOOLEAN");
+          return hasType(e, "boolean") ? e : new Expression.Cast(e, "BOOLEAN");
         }
       } else if (
         exp.operand instanceof Expression.Cast &&
@@ -297,6 +351,11 @@ export function reduce(exp: Expression): Expression {
         if (!d) return new Expression.Literal(0);
         return new Expression.Literal(clamp(Math.round(m) / d));
       }
+    } else if (asType(exp)) {
+      const a = exp.args[0];
+      if (hasType(a, asType(exp)!)) return a;
+      if (TYPE_ORDER.some((t) => hasType(a, t)))
+        return new Expression.Literal(null);
     }
   } else if (exp instanceof Expression.Cast) {
     if (exp.operand instanceof Expression.Literal) {
@@ -310,7 +369,7 @@ export function reduce(exp: Expression): Expression {
       if (exp.type === "STRING") return new Expression.Literal(String(v));
       return new Expression.Literal(!!v);
     }
-    if (exp.type === "BOOLEAN" && isBoolean(exp.operand)) return exp.operand;
+    if (hasType(exp.operand, exp.type.toLowerCase())) return exp.operand;
   } else if (exp instanceof Expression.Conditional) {
     if (exp.condition instanceof Expression.Literal) {
       if (exp.condition.value) return exp.then;

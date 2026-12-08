@@ -5,7 +5,7 @@ import {
 } from "./expression/parser.ts";
 import Path from "./path.ts";
 import {
-  isBoolean,
+  hasType,
   reduce,
   reduced,
   toFloat,
@@ -91,7 +91,7 @@ export abstract class Expression {
         new Expression.Literal(null),
         result,
       );
-    else if (!isBoolean(result))
+    else if (!hasType(result, "boolean"))
       result = new Expression.Cast(result, "BOOLEAN");
     return result;
   }
@@ -134,7 +134,7 @@ export abstract class Expression {
         new Expression.Literal(null),
         result,
       );
-    else if (!isBoolean(result))
+    else if (!hasType(result, "boolean"))
       result = new Expression.Cast(result, "BOOLEAN");
     return result;
   }
