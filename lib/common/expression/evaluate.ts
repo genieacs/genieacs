@@ -352,8 +352,8 @@ export function reduce(exp: Expression): Expression {
         return new Expression.Literal(null);
       let p = 0;
       if (exp.args.length > 1) {
-        if (exp.args[1] instanceof Expression.Literal)
-          p = Math.trunc(exp.args[1].value as number);
+        if (!(exp.args[1] instanceof Expression.Literal)) return exp;
+        p = Math.trunc(exp.args[1].value as number);
       }
       if (exp.args[0] instanceof Expression.Literal) {
         const n = exp.args[0].value as number;

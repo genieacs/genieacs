@@ -141,6 +141,15 @@ void test("evaluate arithmetic exactly", () => {
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
 });
 
+void test("evaluate ROUND", () => {
+  const cases = [
+    ["ROUND(3.14159, 2)", "3.14"],
+    ["ROUND(3.14159, y)", "ROUND(3.14159, y)"],
+  ];
+  for (const [input, output] of cases)
+    assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
+});
+
 void test("evaluate numbers out of range", () => {
   const cases = [
     ["1e308 * 10", "1.7976931348623157e+308"],
