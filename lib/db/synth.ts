@@ -144,7 +144,7 @@ function getTypes(parameter: string, collection: string): string[] {
   } else if (collection === "permissions") {
     if (parameter === "_id") return ["string"];
     if (parameter === "role") return ["string"];
-    if (parameter === "resource") return ["devices"];
+    if (parameter === "resource") return ["string"];
     if (parameter === "access") return ["number"];
     if (parameter === "filter") return ["string"];
     if (parameter === "validate") return ["string"];
