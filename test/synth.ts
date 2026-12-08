@@ -136,6 +136,11 @@ void test("minimize", () => {
       "FALSE",
     ],
     ["(string LIKE 'a%') IS NOT NULL AND string = 5", "FALSE"],
+    [
+      "CASEFOLD(string) LIKE 'a%' OR string = 'Ac'",
+      'CASEFOLD(string) LIKE "a%"',
+    ],
+    ["CASEFOLD(string) IS NULL AND string = 'a'", "FALSE"],
   ];
   for (const [input, output] of valueCases)
     assert.strictEqual(minimize(Expression.parse(input)).toString(), output);

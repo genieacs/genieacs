@@ -83,6 +83,19 @@ void test("evaluate AS_NUMBER, AS_STRING and AS_BOOLEAN", () => {
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
 });
 
+void test("evaluate CASEFOLD", () => {
+  const cases = [
+    ["CASEFOLD('ΟΔΟΣ')", '"οδοσ"'],
+    ["CASEFOLD('ſKẞ')", '"skß"'],
+    ["CASEFOLD('ßİﬁ')", '"ßİﬁ"'],
+    ["CASEFOLD('ꭰ')", '"Ꭰ"'],
+    ["CASEFOLD(1)", "NULL"],
+    ["AS_STRING(CASEFOLD(a))", "CASEFOLD(a)"],
+  ];
+  for (const [input, output] of cases)
+    assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
+});
+
 void test("evaluate strings in code point order", () => {
   const cases = [
     ["'\uFFFD' < '😀'", "TRUE"],

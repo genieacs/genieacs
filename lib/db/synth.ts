@@ -12,8 +12,10 @@ import {
 } from "../common/expression/synth.ts";
 import normalize from "../common/expression/normalize.ts";
 import {
+  CASE_FUNCTIONS,
   TYPE_ORDER,
   asType,
+  changeCase,
   compare,
   typedOperands,
 } from "../common/expression/evaluate.ts";
@@ -278,7 +280,7 @@ class MongoClauseLike extends MongoClause {
   constructor(
     public readonly parameter: string,
     public readonly pattern: string[],
-    // UPPER or LOWER on the parameter, if any
+    // UPPER, LOWER or CASEFOLD on the parameter, if any
     public readonly fn?: string,
   ) {
     super();
@@ -364,6 +366,20 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
     const truthy = res === 0b100;
 
     if ([">", "<", "="].includes(exp.operator)) {
+      // MongoDB has no CASEFOLD(), but /^abc\z/i matches what folds to 'abc'
+      if (
+        exp.left instanceof Expression.FunctionCall &&
+        exp.left.name === "CASEFOLD"
+      ) {
+        const rhs = exp.right;
+        if (
+          exp.operator !== "=" ||
+          !(rhs instanceof Expression.Literal && typeof rhs.value === "string")
+        )
+          throw new Error("Invalid query expression");
+        return this.getLikeMinterms(exp.left, rhs.value.split(""), truthy);
+      }
+
       const [param, types] = getField(exp.left, this.collection);
       const possibleTypes = new Set(types);
 
@@ -481,34 +497,37 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       }
       // normalize() has turned an invalid escape into NULL
       const pattern = parseLikePattern(pat, esc);
-      // Case is checked without the escape characters
-      const text = pattern.join("");
-
-      let p = exp.left;
-      let fn: string | undefined;
-      let contradiction = false;
-      if (
-        p instanceof Expression.FunctionCall &&
-        ["UPPER", "LOWER"].includes(p.name)
-      ) {
-        const t = p.name === "UPPER" ? text.toUpperCase() : text.toLowerCase();
-        contradiction = t !== text;
-        fn = p.name;
-        p = p.args[0];
-      }
-
-      const param = getParam(p, this.collection);
-      const typeClause = new MongoClauseCompare(param, "$gte", "", "string");
-      // Letters the function can't give, so false for any string
-      if (contradiction)
-        return truthy ? [] : [[(this.getVar(typeClause) << 1) ^ 1]];
-      const c = new MongoClauseLike(param, pattern, fn);
-      if (truthy) return [[(this.getVar(c) << 1) ^ 1]];
-      const r = [[this.getVar(c) << 1, (this.getVar(typeClause) << 1) ^ 1]];
-      return r;
+      return this.getLikeMinterms(exp.left, pattern, truthy);
     } else {
       throw new Error("Invalid query expression");
     }
+  }
+
+  // Where exp, a parameter or UPPER(), LOWER() or CASEFOLD() of one, matches a
+  // parsed LIKE pattern
+  getLikeMinterms(
+    exp: Expression,
+    pattern: string[],
+    truthy: boolean,
+  ): number[][] {
+    let fn: string | undefined;
+    if (
+      exp instanceof Expression.FunctionCall &&
+      CASE_FUNCTIONS.includes(exp.name)
+    ) {
+      fn = exp.name;
+      exp = exp.args[0];
+    }
+    const param = getParam(exp, this.collection);
+    const typeClause = new MongoClauseCompare(param, "$gte", "", "string");
+    // Letters the function can't give, so false for any string. Case is
+    // checked without the escape characters.
+    const text = pattern.join("");
+    if (fn && changeCase(fn, text) !== text)
+      return truthy ? [] : [[(this.getVar(typeClause) << 1) ^ 1]];
+    const c = new MongoClauseLike(param, pattern, fn);
+    if (truthy) return [[(this.getVar(c) << 1) ^ 1]];
+    return [[this.getVar(c) << 1, (this.getVar(typeClause) << 1) ^ 1]];
   }
 
   // Where the field has none of the types of the expression type

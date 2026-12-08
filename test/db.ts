@@ -145,6 +145,23 @@ void test("toMongoQuery", async () => {
       },
     ],
     [
+      "CASEFOLD(Param1) LIKE 'value'",
+      {
+        "Param1._value": {
+          $regularExpression: { options: "is", pattern: "^value\\z" },
+        },
+      },
+    ],
+    [
+      "CASEFOLD(Param1) = 'a.b'",
+      {
+        "Param1._value": {
+          $regularExpression: { options: "is", pattern: "^a\\.b\\z" },
+        },
+      },
+    ],
+    ["CASEFOLD(Param1) LIKE 'Value'", false],
+    [
       "(Param1 LIKE 'value') IS NULL",
       { "Param1._value": { $not: { $gte: "" } } },
     ],
@@ -287,6 +304,7 @@ void test("toMongoQuery", async () => {
     ["NOW() = 1", "Left-hand operand must be a parameter"],
     ["CAST(Param1 AS NUMBER) > 4", "Invalid query expression"],
     ["Param1 + 1 > 5", "Invalid query expression"],
+    ["CASEFOLD(Param1) > 'a'", "Invalid query expression"],
   ];
 
   for (const [expStr, err] of failQueries) {

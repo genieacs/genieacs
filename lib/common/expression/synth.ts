@@ -2,8 +2,10 @@ import { espresso, complement, tautology } from "espresso-iisojs";
 import Expression from "../expression.ts";
 import { likeMatches, parseLikePattern } from "./parser.ts";
 import {
+  CASE_FUNCTIONS,
   TYPE_ORDER,
   asType,
+  changeCase,
   compare as compareValues,
   compareStrings,
   reduce,
@@ -92,7 +94,7 @@ function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
     }
   } else if (exp instanceof Expression.FunctionCall) {
     if (exp.name === "NOW") return;
-    else if (["LOWER", "UPPER", "ROUND"].includes(exp.name) || asType(exp))
+    else if ([...CASE_FUNCTIONS, "ROUND"].includes(exp.name) || asType(exp))
       yield exp;
   } else if (exp instanceof Expression.Cast && exp.type !== "NUMBER") {
     yield* findIsNullDeps(exp.operand);
@@ -106,7 +108,7 @@ function nullOperands(exp: Expression): Expression[] {
   if (exp instanceof Expression.Binary)
     return ["AND", "OR"].includes(exp.operator) ? [] : [exp.left, exp.right];
   if (exp instanceof Expression.FunctionCall)
-    return ["LOWER", "UPPER", "ROUND"].includes(exp.name) || asType(exp)
+    return [...CASE_FUNCTIONS, "ROUND"].includes(exp.name) || asType(exp)
       ? exp.args
       : [];
   return [];
@@ -298,8 +300,8 @@ export namespace Clause {
   }
 
   export class Like extends Clause {
-    // UPPER or LOWER on lhs, if any
-    public readonly fn?: "UPPER" | "LOWER";
+    // UPPER, LOWER or CASEFOLD on lhs, if any
+    public readonly fn?: string;
     // The pattern has letters fn can't give, so it never matches
     public readonly contradiction: boolean;
     public readonly pattern: string[];
@@ -317,14 +319,13 @@ export namespace Clause {
       const text = this.pattern.join("");
       const exp = lhs.expression();
       let contradiction = false;
-      if (exp instanceof Expression.FunctionCall) {
-        if (exp.name === "UPPER" || exp.name === "LOWER") {
-          const p =
-            exp.name === "UPPER" ? text.toUpperCase() : text.toLowerCase();
-          contradiction = p !== text;
-          this.fn = exp.name;
-          lhs = new Exp(exp.args[0]);
-        }
+      if (
+        exp instanceof Expression.FunctionCall &&
+        CASE_FUNCTIONS.includes(exp.name)
+      ) {
+        contradiction = changeCase(exp.name, text) !== text;
+        this.fn = exp.name;
+        lhs = new Exp(exp.args[0]);
       }
       this.lhs = lhs;
       this.contradiction = contradiction;
@@ -719,12 +720,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
           const rhs = compare.rhs.value;
           if (typeof rhs !== "string") continue;
 
-          const value =
-            like.fn === "UPPER"
-              ? rhs.toUpperCase()
-              : like.fn === "LOWER"
-                ? rhs.toLowerCase()
-                : rhs;
+          const value = like.fn ? changeCase(like.fn, rhs) : rhs;
 
           const matches = likeMatches(like.rhs, value, like.esc);
           const eqVar = this.getVar(compare);

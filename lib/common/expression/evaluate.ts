@@ -1,5 +1,6 @@
 import Expression, { Value } from "../expression.ts";
 import { checkLikeEscape, likeMatches } from "./parser.ts";
+import { casefold } from "./casefold.ts";
 
 // Values of different types order as MongoDB sorts them
 export const TYPE_ORDER = ["number", "string", "boolean"];
@@ -107,7 +108,17 @@ const FUNCTION_TYPES: Record<string, string> = {
   ROUND: "number",
   UPPER: "string",
   LOWER: "string",
+  CASEFOLD: "string",
 };
+
+export const CASE_FUNCTIONS = ["UPPER", "LOWER", "CASEFOLD"];
+
+// The string UPPER(), LOWER() or CASEFOLD() gives for s
+export function changeCase(fn: string, s: string): string {
+  if (fn === "UPPER") return s.toUpperCase();
+  if (fn === "LOWER") return s.toLowerCase();
+  return casefold(s);
+}
 
 // The type AS_NUMBER(), AS_STRING() or AS_BOOLEAN() keeps, giving NULL for
 // any other
@@ -146,7 +157,7 @@ export function typedOperands(exp: Expression): [Expression, string][] | null {
   let operands: Expression[] = [];
   let type: string | null = "string";
   if (exp instanceof Expression.FunctionCall && exp.args.length === 1) {
-    if (!["UPPER", "LOWER"].includes(exp.name)) type = asType(exp);
+    if (!CASE_FUNCTIONS.includes(exp.name)) type = asType(exp);
     operands = exp.args;
   } else if (exp instanceof Expression.Binary && exp.operator === "||") {
     operands = [exp.left, exp.right];
@@ -321,17 +332,11 @@ export function reduce(exp: Expression): Expression {
       if (args[0] instanceof Expression.Literal) return args[0];
       if (args.length !== exp.args.length)
         return new Expression.FunctionCall("COALESCE", args);
-    } else if (exp.name === "UPPER") {
+    } else if (CASE_FUNCTIONS.includes(exp.name)) {
       const a = exp.args[0];
       if (a instanceof Expression.Literal) {
         if (typeof a.value !== "string") return new Expression.Literal(null);
-        return new Expression.Literal(a.value.toUpperCase());
-      }
-    } else if (exp.name === "LOWER") {
-      const a = exp.args[0];
-      if (a instanceof Expression.Literal) {
-        if (typeof a.value !== "string") return new Expression.Literal(null);
-        return new Expression.Literal(a.value.toLowerCase());
+        return new Expression.Literal(changeCase(exp.name, a.value));
       }
     } else if (exp.name === "ROUND") {
       let p = 0;
