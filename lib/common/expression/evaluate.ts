@@ -156,18 +156,29 @@ export function hasType(exp: Expression, type: string): boolean {
 export function typedOperands(exp: Expression): [Expression, string][] | null {
   let operands: Expression[] = [];
   let type: string | null = "string";
-  if (exp instanceof Expression.FunctionCall && exp.args.length === 1) {
-    if (!CASE_FUNCTIONS.includes(exp.name)) type = asType(exp);
-    operands = exp.args;
-  } else if (exp instanceof Expression.Binary && exp.operator === "||") {
-    operands = [exp.left, exp.right];
-  } else if (
-    exp instanceof Expression.Like &&
-    exp.right instanceof Expression.Literal &&
-    (!exp.escape || exp.escape instanceof Expression.Literal)
-  ) {
+  if (exp instanceof Expression.FunctionCall) {
+    if (exp.name === "ROUND") {
+      type = "number";
+      operands = exp.args.slice(0, 2);
+    } else if (exp.args.length === 1) {
+      if (!CASE_FUNCTIONS.includes(exp.name)) type = asType(exp);
+      operands = exp.args;
+    }
+  } else if (exp instanceof Expression.Like) {
     // Else also NULL for an invalid pattern
-    operands = [exp.left];
+    if (
+      exp.right instanceof Expression.Literal &&
+      (!exp.escape || exp.escape instanceof Expression.Literal)
+    )
+      operands = [exp.left];
+  } else if (exp instanceof Expression.Binary) {
+    if (["+", "-", "*"].includes(exp.operator)) {
+      // Not / and %, which are also NULL for a zero divisor
+      type = "number";
+      operands = [exp.left, exp.right];
+    } else if (exp.operator === "||") {
+      operands = [exp.left, exp.right];
+    }
   }
   if (!type || !operands.length) return null;
   // A constant operand has the type, or reduce() would have made exp NULL
@@ -247,14 +258,20 @@ export function reduce(exp: Expression): Expression {
             return new Expression.Literal(c <= 0);
         }
       }
-    } else if (["+", "-", "*", "/"].includes(exp.operator)) {
+    } else if (["+", "-", "*", "/", "%"].includes(exp.operator)) {
+      // Numbers only, as nothing converts implicitly
       for (const e of [exp.left, exp.right])
-        if (e instanceof Expression.Literal && toNumber(e.value) == null)
+        if (e instanceof Expression.Literal && typeof e.value !== "number")
           return new Expression.Literal(null);
       if (
         exp.left instanceof Expression.Literal &&
         exp.right instanceof Expression.Literal
       ) {
+        if (exp.operator === "%") {
+          const d = Math.trunc(exp.right.value as number);
+          if (d === 0) return new Expression.Literal(null);
+          return new Expression.Literal((exp.left.value as number) % d);
+        }
         const { numerator: n1, denominator: d1 } = Expression.Fraction.from(
           exp.left,
         );
@@ -272,16 +289,6 @@ export function reduce(exp: Expression): Expression {
             if (!n2) return new Expression.Literal(null);
             return new Expression.Fraction(n1 * d2, d1 * n2);
         }
-      }
-    } else if (exp.operator === "%") {
-      const [a, b] = [exp.left, exp.right].map((e) =>
-        e instanceof Expression.Literal ? toNumber(e.value) : undefined,
-      );
-      if (a === null || b === null) return new Expression.Literal(null);
-      if (a !== undefined && b !== undefined) {
-        const d = Math.trunc(b);
-        if (d === 0) return new Expression.Literal(null);
-        return new Expression.Literal(a % d);
       }
     } else if (exp.operator === "||") {
       // Strings only, as nothing converts implicitly
@@ -342,14 +349,14 @@ export function reduce(exp: Expression): Expression {
       let p = 0;
       if (exp.args.length > 1) {
         if (exp.args[1] instanceof Expression.Literal) {
-          const q = toNumber(exp.args[1].value);
-          if (q == null) return new Expression.Literal(null);
+          const q = exp.args[1].value;
+          if (typeof q !== "number") return new Expression.Literal(null);
           p = Math.trunc(q);
         }
       }
       if (exp.args[0] instanceof Expression.Literal) {
-        const n = toNumber(exp.args[0].value);
-        if (n == null) return new Expression.Literal(null);
+        const n = exp.args[0].value;
+        if (typeof n !== "number") return new Expression.Literal(null);
         const d = 10 ** p;
         const m = n * d * (1 + Number.EPSILON);
         // Too large to have digits at that precision

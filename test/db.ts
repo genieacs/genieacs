@@ -209,6 +209,15 @@ void test("toMongoQuery", async () => {
       "Events.Inform + 300000 > 1657844403524",
       { _lastInform: { $gt: { $date: "2022-07-15T00:15:03.524Z" } } },
     ],
+    [
+      "Param1 + 1 > 5",
+      {
+        $or: [
+          { "Param1._value": { $gt: { $date: "1970-01-01T00:00:00.004Z" } } },
+          { "Param1._value": { $gt: 4 } },
+        ],
+      },
+    ],
     ["Param1 > '😀' AND Param1 < '\uFFFD'", false],
     ["Param1 = 1 / 3", false],
     ["Param1 <> 1 / 3", { "Param1._value": { $ne: null } }],
@@ -295,7 +304,6 @@ void test("toMongoQuery", async () => {
     ["Param1 LIKE Param2", "Right-hand operand of 'LIKE' must be a string"],
     ["NOW() = 1", "Left-hand operand must be a parameter"],
     ["CAST(Param1 AS NUMBER) > 4", "Invalid query expression"],
-    ["Param1 + 1 > 5", "Invalid query expression"],
     ["CASEFOLD(Param1) > 'a'", "Invalid query expression"],
     [
       "LOWER(Param1) LIKE 'value'",

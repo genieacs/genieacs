@@ -64,6 +64,10 @@ void test("evaluate values of different types", () => {
     ["UPPER(TRUE)", "NULL"],
     ["'a' || 1", "NULL"],
     ["TRUE || 'a'", "NULL"],
+    ["'10' + 1", "NULL"],
+    ["TRUE + 1", "NULL"],
+    ["ROUND('3.5')", "NULL"],
+    ["CAST('10' AS NUMBER) + 1", "11"],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
@@ -147,18 +151,20 @@ void test("evaluate numbers out of range", () => {
 
 void test("normalize arithmetic in comparisons", () => {
   const cases = [
-    ["x + 1 = 5", "CAST(x AS NUMBER) = 4"],
+    ["x + 1 = 5", "AS_NUMBER(x) = 4"],
     ["AS_NUMBER(x) + 1 = 5", "AS_NUMBER(x) = 4"],
-    ["x * 1", "CAST(x AS NUMBER)"],
+    ["x * 1", "AS_NUMBER(x)"],
+    ["CAST(x AS NUMBER) + 1 = 5", "CAST(x AS NUMBER) = 4"],
+    ["CAST(x + 1 AS NUMBER) > 5", "AS_NUMBER(x) > 4"],
     ["x + 1 > y", "x + 1 > y"],
     ["5 < x", "x > 5"],
-    ["x * -0.5 > 1", "CAST(x AS NUMBER) < -2"],
-    ["1 < x * -0.5", "CAST(x AS NUMBER) < -2"],
+    ["x * -0.5 > 1", "AS_NUMBER(x) < -2"],
+    ["1 < x * -0.5", "AS_NUMBER(x) < -2"],
     ["x / 0 = 1", "NULL"],
     ["1 / x > 2", "1 / x > 2"],
     ["x / (y + 1) = 2", "1 / (y + 1) * x = 2"],
     ["x * 1e300 * 1e300", "x * 1.7976931348623157e+308"],
-    ["x * 0.1 + x * 0.2 > 0.3", "CAST(x AS NUMBER) > 1"],
+    ["x * 0.1 + x * 0.2 > 0.3", "AS_NUMBER(x) > 1"],
     ["x + 1 AND (z AND y)", "x + 1 AND z AND y"],
     ["x + 1 = TRUE", "x + 1 = TRUE"],
     // Left as written, as cancelling loses where they're NULL

@@ -1,5 +1,5 @@
 import Expression from "../expression.ts";
-import { reduce, reduced, toNumber } from "./evaluate.ts";
+import { asType, reduce, reduced } from "./evaluate.ts";
 
 class Indeterminates {
   declare public map: Map<Expression, number>;
@@ -258,9 +258,9 @@ class Polynomial extends Expression {
     }
 
     if (!add.length) return new Expression.Literal(0);
-    // The arithmetic is gone, but not its conversion to a number
+    // The arithmetic is gone, but not its NULL for what isn't a number
     if (add.length === 1 && this.terms[0].indeterminates.map.has(add[0]))
-      return reduce(new Expression.Cast(add[0], "NUMBER"));
+      return reduce(new Expression.FunctionCall("AS_NUMBER", [add[0]]));
     let addResult = add[add.length - 1];
     for (let i = add.length - 2; i >= 0; --i)
       addResult = new Expression.Binary("+", add[i], addResult);
@@ -287,7 +287,7 @@ function cartesianProduct<T>(arrays: T[][]): T[][] {
 function toPolynomial(e: Expression): Polynomial | null {
   if (e instanceof Polynomial) return e;
   if (e instanceof Expression.Literal) {
-    if (toNumber(e.value) == null) return null;
+    if (typeof e.value !== "number") return null;
     return Polynomial.fromConstant(e);
   }
   return Polynomial.fromIndeterminate(e);
@@ -395,8 +395,15 @@ function normalizeCallback(exp: Expression): Expression {
     return res;
   }
 
-  if (exp instanceof Expression.Cast && exp.type === "NUMBER")
-    return toPolynomial(exp.operand) ?? new Expression.Literal(null);
+  if (exp instanceof Expression.FunctionCall && asType(exp) === "number")
+    return toPolynomial(exp.args[0]) ?? new Expression.Literal(null);
+  // Arithmetic is a number already
+  if (
+    exp instanceof Expression.Cast &&
+    exp.type === "NUMBER" &&
+    exp.operand instanceof Polynomial
+  )
+    return exp.operand;
 
   if (exp instanceof Expression.Binary) {
     if (["+", "-", "*", "/"].includes(exp.operator)) {
@@ -436,8 +443,8 @@ function normalizeCallback(exp: Expression): Expression {
           rhs = Polynomial.fromConstant(exp.right);
       }
 
-      // Rearranging converts both sides to numbers, so they must be already,
-      // and mustn't cancel out
+      // Rearranging is arithmetic, so both sides must be numbers already, and
+      // mustn't cancel out
       if (!lhs || !rhs || cancels(lhs.subtract(rhs), [lhs, rhs])) {
         if (exp.left instanceof Expression.Literal)
           exp = new Expression.Binary(

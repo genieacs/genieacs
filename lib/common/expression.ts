@@ -4,13 +4,7 @@ import {
   stringifyExpression,
 } from "./expression/parser.ts";
 import Path from "./path.ts";
-import {
-  hasType,
-  reduce,
-  reduced,
-  toFloat,
-  toNumber,
-} from "./expression/evaluate.ts";
+import { hasType, reduce, reduced, toFloat } from "./expression/evaluate.ts";
 
 export type Value = string | number | boolean | null;
 
@@ -182,9 +176,8 @@ export namespace Expression {
     // A float stands for its shortest decimal, the one it prints as
     static from(e: Literal): Fraction {
       if (e instanceof Fraction) return e;
-      const n = toNumber(e.value);
-      if (n == null) throw new Error("Not a number");
-      return Fraction.parse(n.toString());
+      if (typeof e.value !== "number") throw new Error("Not a number");
+      return Fraction.parse(e.value.toString());
     }
   }
 

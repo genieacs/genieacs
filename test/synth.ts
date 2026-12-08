@@ -141,6 +141,7 @@ void test("minimize", () => {
       'CASEFOLD(string) LIKE "a%"',
     ],
     ["CASEFOLD(string) IS NULL AND string = 'a'", "FALSE"],
+    ["(decimal * 2) IS NULL AND decimal = 5", "FALSE"],
   ];
   for (const [input, output] of valueCases)
     assert.strictEqual(minimize(Expression.parse(input)).toString(), output);
@@ -357,7 +358,7 @@ void test("areEquivalent", () => {
   assert.strictEqual(
     areEquivalent(
       Expression.parse("decimal * 3 >= 1"),
-      Expression.parse("CAST(decimal AS NUMBER) >= 0.3333333333333333"),
+      Expression.parse("AS_NUMBER(decimal) >= 0.3333333333333333"),
     ),
     false,
   );
