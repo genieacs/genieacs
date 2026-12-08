@@ -150,6 +150,12 @@ export function hasType(exp: Expression, type: string): boolean {
   return false;
 }
 
+// Whether exp is NULL or of another type, wherever it's evaluated
+function lacksType(exp: Expression, type: string): boolean {
+  if (exp instanceof Expression.Literal) return typeof exp.value !== type;
+  return !hasType(exp, type) && TYPE_ORDER.some((t) => hasType(exp, t));
+}
+
 // The operands, each with a type, where exp is NULL exactly where one doesn't
 // have its type, through nested operations that give the type, or null if exp
 // isn't NULL that way
@@ -261,8 +267,7 @@ export function reduce(exp: Expression): Expression {
     } else if (["+", "-", "*", "/", "%"].includes(exp.operator)) {
       // Numbers only, as nothing converts implicitly
       for (const e of [exp.left, exp.right])
-        if (e instanceof Expression.Literal && typeof e.value !== "number")
-          return new Expression.Literal(null);
+        if (lacksType(e, "number")) return new Expression.Literal(null);
       if (
         exp.left instanceof Expression.Literal &&
         exp.right instanceof Expression.Literal
@@ -293,8 +298,7 @@ export function reduce(exp: Expression): Expression {
     } else if (exp.operator === "||") {
       // Strings only, as nothing converts implicitly
       for (const e of [exp.left, exp.right])
-        if (e instanceof Expression.Literal && typeof e.value !== "string")
-          return new Expression.Literal(null);
+        if (lacksType(e, "string")) return new Expression.Literal(null);
       if (
         exp.left instanceof Expression.Literal &&
         exp.right instanceof Expression.Literal
@@ -306,8 +310,7 @@ export function reduce(exp: Expression): Expression {
       const esc = exp instanceof Expression.Like ? exp.escape : undefined;
       // Strings only, as nothing converts implicitly
       for (const e of [exp.left, exp.right, esc])
-        if (e instanceof Expression.Literal && typeof e.value !== "string")
-          return new Expression.Literal(null);
+        if (e && lacksType(e, "string")) return new Expression.Literal(null);
       if (!esc || esc instanceof Expression.Literal) {
         const e = esc?.value as string | undefined;
         // Not one character, so invalid whatever the pattern
@@ -341,22 +344,19 @@ export function reduce(exp: Expression): Expression {
         return new Expression.FunctionCall("COALESCE", args);
     } else if (CASE_FUNCTIONS.includes(exp.name)) {
       const a = exp.args[0];
-      if (a instanceof Expression.Literal) {
-        if (typeof a.value !== "string") return new Expression.Literal(null);
-        return new Expression.Literal(changeCase(exp.name, a.value));
-      }
+      if (lacksType(a, "string")) return new Expression.Literal(null);
+      if (a instanceof Expression.Literal)
+        return new Expression.Literal(changeCase(exp.name, a.value as string));
     } else if (exp.name === "ROUND") {
+      if (exp.args.slice(0, 2).some((a) => lacksType(a, "number")))
+        return new Expression.Literal(null);
       let p = 0;
       if (exp.args.length > 1) {
-        if (exp.args[1] instanceof Expression.Literal) {
-          const q = exp.args[1].value;
-          if (typeof q !== "number") return new Expression.Literal(null);
-          p = Math.trunc(q);
-        }
+        if (exp.args[1] instanceof Expression.Literal)
+          p = Math.trunc(exp.args[1].value as number);
       }
       if (exp.args[0] instanceof Expression.Literal) {
-        const n = exp.args[0].value;
-        if (typeof n !== "number") return new Expression.Literal(null);
+        const n = exp.args[0].value as number;
         const d = 10 ** p;
         const m = n * d * (1 + Number.EPSILON);
         // Too large to have digits at that precision
@@ -367,8 +367,7 @@ export function reduce(exp: Expression): Expression {
     } else if (asType(exp)) {
       const a = exp.args[0];
       if (hasType(a, asType(exp)!)) return a;
-      if (TYPE_ORDER.some((t) => hasType(a, t)))
-        return new Expression.Literal(null);
+      if (lacksType(a, asType(exp)!)) return new Expression.Literal(null);
     }
   } else if (exp instanceof Expression.Cast) {
     if (exp.operand instanceof Expression.Literal) {

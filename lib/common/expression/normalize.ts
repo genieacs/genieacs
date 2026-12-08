@@ -491,10 +491,8 @@ function normalizeCallback(exp: Expression): Expression {
     }
   }
 
-  // Restore polynomial expressions
-  exp = exp.map(fromPolynomial);
-
-  return exp;
+  // Restore polynomial expressions, and reduce now that their types show
+  return reduce(exp.map(fromPolynomial));
 }
 
 export default function normalize(exp: Expression): Expression {
