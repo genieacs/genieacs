@@ -293,6 +293,35 @@ void test("toMongoQuery", async () => {
         ],
       },
     ],
+    [
+      "Param1",
+      {
+        "Param1._value": { $ne: null },
+        $and: [
+          { "Param1._value": { $ne: false } },
+          { "Param1._value": { $ne: 0 } },
+          { "Param1._value": { $ne: { $date: "1970-01-01T00:00:00Z" } } },
+          { "Param1._value": { $ne: "" } },
+        ],
+      },
+    ],
+    [
+      "NOT Param1",
+      {
+        $or: [
+          { "Param1._value": { $eq: "" } },
+          { "Param1._value": { $eq: { $date: "1970-01-01T00:00:00Z" } } },
+          { "Param1._value": { $eq: 0 } },
+          { "Param1._value": { $eq: false } },
+        ],
+      },
+    ],
+    ["AS_BOOLEAN(Param1)", { "Param1._value": { $gt: false } }],
+    ["NOT CASEFOLD(LOWER(Param1))", { "Param1._value": { $eq: "" } }],
+    [
+      "CAST(Param1 AS BOOLEAN) OR NOT Param1",
+      { "Param1._value": { $ne: null } },
+    ],
     ["NOT Tags.tag1", false],
   ];
 

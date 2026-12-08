@@ -362,10 +362,40 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       return minterms;
     }
 
-    if (!(exp instanceof Expression.Binary))
-      throw new Error("Invalid query expression");
-
     const truthy = res === 0b100;
+
+    // A field as a condition, FALSE where false, 0, '' or the date at 0
+    if (!(exp instanceof Expression.Binary)) {
+      let e =
+        exp instanceof Expression.Cast && exp.type === "BOOLEAN"
+          ? exp.operand
+          : exp;
+      // Changing case neither empties a string nor fills one
+      let s = e;
+      while (
+        s instanceof Expression.FunctionCall &&
+        CASE_FUNCTIONS.includes(s.name)
+      )
+        s = s.args[0];
+      if (s !== e) e = new Expression.FunctionCall("AS_STRING", [s]);
+      const [param, types] = getField(e, this.collection);
+      const falsy: [MongoType, boolean | number | string][] = [
+        ["bool", false],
+        ["number", 0],
+        ["date", 0],
+        ["string", ""],
+      ];
+      const isFalse = falsy
+        .filter(([t]) => types.includes(t))
+        .map(([t, v]) => {
+          const c = new MongoClauseCompare(param, "$eq", v, t);
+          return (this.getVar(c) << 1) ^ 1;
+        });
+      if (!truthy) return isFalse.map((l) => [l]);
+      // Neither FALSE nor NULL
+      const [isNull] = this.getMinterms(clause, 0b001);
+      return isNull.map((l) => [l ^ 1, ...isFalse.map((f) => f ^ 1)]);
+    }
 
     if ([">", "<", "="].includes(exp.operator)) {
       // MongoDB has no CASEFOLD(), but /^abc\z/i matches what folds to 'abc'
