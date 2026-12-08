@@ -98,9 +98,10 @@ const component: ClosureComponent<Attrs> = () => {
       for (const keys of allParams) {
         let c = 0;
         for (const k of keys) {
-          const str = k.value
-            ? `${k.path.toString()} ${k.value}`
-            : k.path.toString();
+          const str =
+            k.value != null
+              ? `${k.path.toString()} ${k.value}`
+              : k.path.toString();
           if (re && !re.test(str)) continue;
           ++c;
           if (count < limit) filteredParams.push(k);
@@ -116,7 +117,7 @@ const component: ClosureComponent<Attrs> = () => {
 
       const rows = filteredParams.map((p) => {
         const val = [];
-        if (p.value) {
+        if (p.value != null) {
           val.push(
             m(
               "parameter",
