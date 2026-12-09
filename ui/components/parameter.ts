@@ -26,7 +26,7 @@ const evaluateParam = memoize(
       if (e instanceof Expression.Literal) return e;
       if (e instanceof Expression.Parameter) {
         let v = obj[e.path.toString()];
-        if (v) {
+        if (v != null) {
           timestamp = Math.min(
             timestamp,
             obj[e.path.toString() + ":valueTimestamp"] ?? 0,
