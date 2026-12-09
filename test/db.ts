@@ -111,8 +111,8 @@ void test("toMongoQuery", async () => {
       "Param1 > 'value'",
       {
         $or: [
+          { "Param1._value": { $type: "bool" } },
           { "Param1._value": { $gt: "value" } },
-          { "Param1._value": { $gte: false } },
         ],
       },
     ],
@@ -121,12 +121,10 @@ void test("toMongoQuery", async () => {
       "Param1 < TRUE",
       {
         $or: [
+          { "Param1._value": { $type: "string" } },
+          { "Param1._value": { $type: "date" } },
+          { "Param1._value": { $type: "number" } },
           { "Param1._value": { $lt: true } },
-          { "Param1._value": { $lt: { $date: "1970-01-01T00:00:00Z" } } },
-          { "Param1._value": { $lt: 0 } },
-          { "Param1._value": { $gte: { $date: "1970-01-01T00:00:00Z" } } },
-          { "Param1._value": { $gte: 0 } },
-          { "Param1._value": { $gte: "" } },
         ],
       },
     ],
@@ -158,14 +156,14 @@ void test("toMongoQuery", async () => {
     ["CASEFOLD(Param1) LIKE 'Value'", false],
     [
       "(Param1 LIKE 'value') IS NULL",
-      { "Param1._value": { $not: { $gte: "" } } },
+      { "Param1._value": { $not: { $type: "string" } } },
     ],
     [
       "(Param1 || Param2) IS NULL",
       {
         $or: [
-          { "Param2._value": { $not: { $gte: "" } } },
-          { "Param1._value": { $not: { $gte: "" } } },
+          { "Param2._value": { $not: { $type: "string" } } },
+          { "Param1._value": { $not: { $type: "string" } } },
         ],
       },
     ],
@@ -267,30 +265,21 @@ void test("toMongoQuery", async () => {
       "AS_NUMBER(Param1) <> 4",
       {
         $or: [
-          { "Param1._value": { $gt: { $date: "1970-01-01T00:00:00.004Z" } } },
-          { "Param1._value": { $gt: 4 } },
-          { "Param1._value": { $lt: { $date: "1970-01-01T00:00:00.004Z" } } },
-          { "Param1._value": { $lt: 4 } },
+          {
+            "Param1._value": {
+              $type: "date",
+              $ne: { $date: "1970-01-01T00:00:00.004Z" },
+            },
+          },
+          { "Param1._value": { $type: "number", $ne: 4 } },
         ],
       },
     ],
     [
       "AS_NUMBER(Param1) IS NULL",
       {
-        "Param1._value": { $not: { $gte: 0 } },
-        $and: [
-          { "Param1._value": { $not: { $lt: 0 } } },
-          {
-            "Param1._value": {
-              $not: { $gte: { $date: "1970-01-01T00:00:00Z" } },
-            },
-          },
-          {
-            "Param1._value": {
-              $not: { $lt: { $date: "1970-01-01T00:00:00Z" } },
-            },
-          },
-        ],
+        "Param1._value": { $not: { $type: "number" } },
+        $and: [{ "Param1._value": { $not: { $type: "date" } } }],
       },
     ],
     [
@@ -384,7 +373,7 @@ void test("toMongoQuery translates bookmark expressions", () => {
         $or: [
           { "Param1._value": { $eq: "abc" }, _id: { $lte: "device-1" } },
           { "Param1._value": { $gt: "abc" } },
-          { "Param1._value": { $gte: false } },
+          { "Param1._value": { $type: "bool" } },
         ],
       },
     ],
@@ -395,12 +384,10 @@ void test("toMongoQuery translates bookmark expressions", () => {
       {
         $or: [
           { "Param1._value": { $eq: false }, _id: { $lte: "device-1" } },
+          { "Param1._value": { $type: "string" } },
+          { "Param1._value": { $type: "date" } },
+          { "Param1._value": { $type: "number" } },
           { "Param1._value": { $eq: null } },
-          { "Param1._value": { $lt: { $date: "1970-01-01T00:00:00Z" } } },
-          { "Param1._value": { $lt: 0 } },
-          { "Param1._value": { $gte: { $date: "1970-01-01T00:00:00Z" } } },
-          { "Param1._value": { $gte: 0 } },
-          { "Param1._value": { $gte: "" } },
         ],
       },
     ],

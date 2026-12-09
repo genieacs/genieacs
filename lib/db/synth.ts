@@ -22,7 +22,7 @@ import {
 
 type Minterm = number[];
 
-type MongoType = "bool" | "number" | "string" | "date" | "oid";
+type MongoType = "bool" | "number" | "string" | "date" | "objectId";
 
 // The field types a query can drop each cast for, as it changes nothing
 // compared: a date is already its timestamp
@@ -32,21 +32,12 @@ const CAST_TYPES = {
   STRING: ["string"],
 };
 
-// Field types in the order expressions compare them (a date is its timestamp,
-// an oid a string), each with comparisons all its values pass, as $type can't
-// use an index
-const TYPE_BRACKETS: [MongoType, CompareOp, string | number | boolean][][] = [
-  [
-    ["number", "$gte", 0],
-    ["number", "$lt", 0],
-    ["date", "$gte", 0],
-    ["date", "$lt", 0],
-  ],
-  [
-    ["string", "$gte", ""],
-    ["oid", "$gte", "000000000000000000000000"],
-  ],
-  [["bool", "$gte", false]],
+// The field types of each expression type, in the order expressions compare
+// them (a date is its timestamp, an ObjectId a string)
+const TYPE_FIELDS: MongoType[][] = [
+  ["number", "date"],
+  ["string", "objectId"],
+  ["bool"],
 ];
 
 function getParam(exp: Expression, collection: string): string {
@@ -80,7 +71,7 @@ function getParam(exp: Expression, collection: string): string {
 
 // The field exp reads, and the types it can have there, fewer through
 // AS_NUMBER() and the like
-function getField(exp: Expression, collection: string): [string, string[]] {
+function getField(exp: Expression, collection: string): [string, MongoType[]] {
   const t = asType(exp);
   if (!t) {
     const p = getParam(exp, collection);
@@ -88,11 +79,11 @@ function getField(exp: Expression, collection: string): [string, string[]] {
   }
   const [arg] = (exp as Expression.FunctionCall).args;
   const [p, types] = getField(arg, collection);
-  const kept = TYPE_BRACKETS[TYPE_ORDER.indexOf(t)].map(([type]) => type);
-  return [p, types.filter((type) => kept.includes(type as MongoType))];
+  const kept = TYPE_FIELDS[TYPE_ORDER.indexOf(t)];
+  return [p, types.filter((type) => kept.includes(type))];
 }
 
-function getTypes(parameter: string, collection: string): string[] {
+function getTypes(parameter: string, collection: string): MongoType[] {
   if (collection === "devices") {
     if (parameter === "_id") return ["string"];
     if (parameter === "_lastInform") return ["date"];
@@ -112,7 +103,7 @@ function getTypes(parameter: string, collection: string): string[] {
     if (parameter.endsWith("_value"))
       return ["bool", "number", "date", "string"];
   } else if (collection === "tasks") {
-    if (parameter === "_id") return ["oid"];
+    if (parameter === "_id") return ["objectId"];
     if (parameter === "timestamp") return ["date"];
     if (parameter === "expiry") return ["date"];
     if (parameter === "name") return ["string"];
@@ -163,7 +154,7 @@ function getTypes(parameter: string, collection: string): string[] {
     if (parameter === "script") return ["string"];
   }
 
-  if (parameter === "_id") return ["oid", "string"];
+  if (parameter === "_id") return ["objectId", "string"];
   return ["bool", "number", "date", "string"];
 }
 
@@ -255,7 +246,7 @@ class MongoClauseCompare<T> extends MongoClause {
     let v: any = this.value;
     if (this.type === "date" && typeof v === "number")
       v = { $date: new Date(v).toISOString() };
-    if (this.type === "oid" && typeof v === "string") v = { $oid: v };
+    if (this.type === "objectId" && typeof v === "string") v = { $oid: v };
 
     if (truthy) return { [this.parameter]: { [this.op]: v } };
     else if (this.op === "$eq") return { [this.parameter]: { $ne: v } };
@@ -266,7 +257,7 @@ class MongoClauseCompare<T> extends MongoClause {
 class MongoClauseType extends MongoClause {
   constructor(
     public readonly parameter: string,
-    public readonly type: string,
+    public readonly type: MongoType,
   ) {
     super();
   }
@@ -432,7 +423,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       if (exp.operator === "=") {
         if (!truthy) {
           // Neither equal nor NULL. Through AS_NUMBER() and the like, not NULL
-          // is a choice of brackets, so either side of rhs is shorter.
+          // is a choice of types, so either side of rhs is shorter.
           if (asType(exp.left)) {
             return (["<", ">"] as const).flatMap((o) => {
               const e = new Expression.Binary(o, exp.left, exp.right);
@@ -477,10 +468,10 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         if (possibleTypes.has("string"))
           clauses.push(new MongoClauseCompare(param, op, rhs, "string"));
 
-        if (possibleTypes.has("oid")) {
+        if (possibleTypes.has("objectId")) {
           const oid = roundOid(rhs, op === "$lt" || op === "$lte");
           if (oid && (op !== "$eq" || oid === rhs))
-            clauses.push(new MongoClauseCompare(param, op, oid, "oid"));
+            clauses.push(new MongoClauseCompare(param, op, oid, "objectId"));
         }
       } else if (typeof rhs === "boolean" && possibleTypes.has("bool")) {
         clauses.push(new MongoClauseCompare(param, op, rhs, "bool"));
@@ -490,13 +481,13 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       const i = TYPE_ORDER.indexOf(typeof rhs);
       const others =
         op === "$gt" || op === "$gte"
-          ? TYPE_BRACKETS.slice(i + 1)
+          ? TYPE_FIELDS.slice(i + 1)
           : op === "$lt" || op === "$lte"
-            ? TYPE_BRACKETS.slice(0, i)
+            ? TYPE_FIELDS.slice(0, i)
             : [];
-      for (const [type, o, v] of others.flat())
+      for (const type of others.flat())
         if (possibleTypes.has(type))
-          clauses.push(new MongoClauseCompare(param, o, v, type));
+          clauses.push(new MongoClauseType(param, type));
 
       return clauses.map((c) => [(this.getVar(c) << 1) ^ 1]);
     } else if (exp.operator === "LIKE") {
@@ -548,7 +539,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       exp = exp.args[0];
     }
     const param = getParam(exp, this.collection);
-    const typeClause = new MongoClauseCompare(param, "$gte", "", "string");
+    const typeClause = new MongoClauseType(param, "string");
     // Letters CASEFOLD() can't give, so false for any string. Case is checked
     // without the escape characters.
     const text = pattern.join("");
@@ -590,12 +581,10 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
   }
 
   // Where the field has none of the types of the expression type
-  notType(param: string, types: string[], type: string): number[] {
-    return TYPE_BRACKETS[TYPE_ORDER.indexOf(type)]
-      .filter(([t]) => types.includes(t))
-      .map(
-        ([t, o, v]) => this.getVar(new MongoClauseCompare(param, o, v, t)) << 1,
-      );
+  notType(param: string, types: MongoType[], type: string): number[] {
+    return TYPE_FIELDS[TYPE_ORDER.indexOf(type)]
+      .filter((t) => types.includes(t))
+      .map((t) => this.getVar(new MongoClauseType(param, t)) << 1);
   }
 
   getDcSet(minterms: Minterm[]): number[][] {
@@ -609,7 +598,10 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         (c) => c instanceof MongoClauseCompare && c.value !== null,
       ) as MongoClauseCompare<string | number | boolean>[];
 
-      for (const [type, clauses3] of groupBy(comparisons, (c) => c.type)) {
+      for (const [type, clauses3] of groupBy(
+        comparisons,
+        (c) => c.type as MongoType,
+      )) {
         const isType = this.getVar(new MongoClauseType(parameter, type));
         const values = new Set(clauses3.map((c) => c.value));
         const valuesSorted = Array.from(values).sort((a, b) =>
@@ -637,7 +629,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
             else if (v === true) dcSet.push([(gt << 1) ^ 1]);
           } else if (type === "string") {
             if (v === "") dcSet.push([(lt << 1) ^ 1]);
-          } else if (type === "oid") {
+          } else if (type === "objectId") {
             if (v < "000000000000000000000000") dcSet.push([(lte << 1) ^ 1]);
             else if (v === "000000000000000000000000")
               dcSet.push([(lt << 1) ^ 1]);
@@ -738,17 +730,22 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
     return dcSet;
   }
 
+  // Drop a $type before a comparison, which says more
+  bias(a: number, b: number): number {
+    const t = (l: number): number =>
+      +(this.getClause(l >> 1) instanceof MongoClauseType);
+    return t(b) - t(a) || super.bias(a, b);
+  }
+
   // Beside a negated clause, keep a positive one on the field for an index
   canRaise(i: number, s: Set<number>): boolean {
     if (!(i & 1)) return true;
-    const c = this.getClause(i >> 1);
-    if (!(c instanceof MongoClauseCompare)) return true;
+    const c = this.getClause(i >> 1)!;
     let negated = false;
     let positive = false;
     for (const j of s) {
       const c2 = this.getClause(j >> 1)!;
       if (j === i || c2.parameter !== c.parameter) continue;
-      if (c2 instanceof MongoClauseType) return false;
       if (j & 1) positive = true;
       else negated = true;
     }
