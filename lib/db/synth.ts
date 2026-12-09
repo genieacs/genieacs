@@ -738,19 +738,21 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
     return dcSet;
   }
 
+  // Beside a negated clause, keep a positive one on the field for an index
   canRaise(i: number, s: Set<number>): boolean {
     if (!(i & 1)) return true;
     const c = this.getClause(i >> 1);
-    if (c instanceof MongoClauseCompare) {
-      for (const j of s) {
-        if (j === i) continue;
-        const c2 = this.getClause(j >> 1);
-        if (c2!.parameter !== c.parameter) continue;
-        if (!(j & 1)) return false;
-        if (c2 instanceof MongoClauseType) return false;
-      }
+    if (!(c instanceof MongoClauseCompare)) return true;
+    let negated = false;
+    let positive = false;
+    for (const j of s) {
+      const c2 = this.getClause(j >> 1)!;
+      if (j === i || c2.parameter !== c.parameter) continue;
+      if (c2 instanceof MongoClauseType) return false;
+      if (j & 1) positive = true;
+      else negated = true;
     }
-    return true;
+    return positive || !negated;
   }
 
   toQuery(minterms: Minterm[]): Filter<unknown> {

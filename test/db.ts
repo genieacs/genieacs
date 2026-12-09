@@ -323,6 +323,15 @@ void test("toMongoQuery", async () => {
       { "Param1._value": { $ne: null } },
     ],
     ["NOT Tags.tag1", false],
+    [
+      "Events.Inform > 4 AND Events.Inform <> 5",
+      {
+        _lastInform: {
+          $ne: { $date: "1970-01-01T00:00:00.005Z" },
+          $gt: { $date: "1970-01-01T00:00:00.004Z" },
+        },
+      },
+    ],
   ];
 
   for (const [expStr, expect] of queries) {
