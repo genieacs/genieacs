@@ -105,10 +105,13 @@ void test("evaluate CASEFOLD", () => {
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
 });
 
-void test("evaluate strings in code point order", () => {
+void test("evaluate strings by code point", () => {
   const cases = [
     ["'\uFFFD' < '😀'", "TRUE"],
     ["'\uFFFF' < '\u{10000}'", "TRUE"],
+    ["'😀' LIKE '_'", "TRUE"],
+    ["'😀' LIKE '__'", "FALSE"],
+    ["'_' LIKE '😀_' ESCAPE '😀'", "TRUE"],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);

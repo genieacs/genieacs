@@ -579,55 +579,48 @@ export function stringifyExpression(
   throw new Error("Invalid expression");
 }
 
-// As in SQL, an escape must be one character before %, _ or itself
-export function checkLikeEscape(pat: string, esc?: string): void {
-  if (esc == null) return;
-  if (esc.length !== 1) throw new Error("Invalid escape in 'LIKE' pattern");
-  for (let i = 0; i < pat.length; ++i)
-    if (pat[i] === esc && ![esc, "%", "_"].includes(pat[++i]))
-      throw new Error("Invalid escape in 'LIKE' pattern");
-}
-
+// Code points, as MongoDB's regex matches, with wildcards as \% and \_
 export function parseLikePattern(pat: string, esc?: string): string[] {
-  checkLikeEscape(pat, esc);
-  const chars = pat.split("");
-
+  if (esc != null && [...esc].length !== 1)
+    throw new Error("Invalid escape in 'LIKE' pattern");
+  const res: string[] = [];
+  const chars = [...pat];
   for (let i = 0; i < chars.length; ++i) {
     const c = chars[i];
     if (c === esc) {
-      chars[i] = chars[i + 1];
-      chars[i + 1] = "";
+      if (![esc, "%", "_"].includes(chars[++i]))
+        throw new Error("Invalid escape in 'LIKE' pattern");
+      res.push(chars[i]);
     } else if (c === "_") {
-      chars[i] = "\\_";
+      res.push("\\_");
     } else if (c === "%") {
-      chars[i] = "\\%";
-      while (chars[i + 1] === "%") chars[++i] = "";
+      if (res[res.length - 1] !== "\\%") res.push("\\%");
+    } else {
+      res.push(c);
     }
   }
-  return chars.filter((c) => c);
+  return res;
 }
 
 // A loop rather than a regex, which can backtrack for exponential time
-export function likeMatches(pat: string, val: string, esc?: string): boolean {
-  checkLikeEscape(pat, esc);
+export function likeMatches(pat: string[], value: string): boolean {
+  const val = [...value];
   // Where to retry from after the last %, in the pattern and in the value
   let retry = -1;
   let from = 0;
   let p = 0;
   for (let v = 0; v < val.length; ) {
-    const escaped = p < pat.length && pat[p] === esc;
-    const c = escaped ? pat[p + 1] : pat[p];
-    if (c === "%" && !escaped) {
+    if (pat[p] === "\\%") {
       retry = ++p;
       from = v;
-    } else if (c === val[v] || (c === "_" && !escaped)) {
-      p += escaped ? 2 : 1;
+    } else if (pat[p] === val[v] || pat[p] === "\\_") {
+      ++p;
       ++v;
     } else if (retry >= 0) {
       p = retry;
       v = ++from;
     } else return false;
   }
-  while (pat[p] === "%" && pat[p] !== esc) ++p;
+  while (pat[p] === "\\%") ++p;
   return p === pat.length;
 }

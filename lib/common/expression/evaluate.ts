@@ -1,5 +1,5 @@
 import Expression, { Value } from "../expression.ts";
-import { checkLikeEscape, likeMatches } from "./parser.ts";
+import { likeMatches, parseLikePattern } from "./parser.ts";
 import { casefold } from "./casefold.ts";
 
 // Values of different types order as MongoDB sorts them
@@ -312,23 +312,21 @@ export function reduce(exp: Expression): Expression {
       for (const e of [exp.left, exp.right, esc])
         if (e && lacksType(e, "string")) return new Expression.Literal(null);
       if (!esc || esc instanceof Expression.Literal) {
-        const e = esc?.value as string | undefined;
-        // Not one character, so invalid whatever the pattern
-        if (e !== undefined && e.length !== 1)
+        const pat = exp.right instanceof Expression.Literal ? exp.right : null;
+        let pattern: string[];
+        try {
+          // With the pattern unknown, still check the escape itself
+          pattern = parseLikePattern(
+            (pat?.value as string) ?? "",
+            esc?.value as string | undefined,
+          );
+        } catch {
+          // An invalid escape is NULL here, where SQL raises an error
           return new Expression.Literal(null);
-        if (exp.right instanceof Expression.Literal) {
-          const pat = exp.right.value as string;
-          try {
-            if (exp.left instanceof Expression.Literal) {
-              const res = likeMatches(pat, exp.left.value as string, e);
-              return new Expression.Literal(res === (exp.operator === "LIKE"));
-            }
-            // Invalid whatever the value
-            checkLikeEscape(pat, e);
-          } catch {
-            // An invalid escape is NULL here, where SQL raises an error
-            return new Expression.Literal(null);
-          }
+        }
+        if (pat && exp.left instanceof Expression.Literal) {
+          const res = likeMatches(pattern, exp.left.value as string);
+          return new Expression.Literal(res === (exp.operator === "LIKE"));
         }
       }
     }

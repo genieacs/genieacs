@@ -154,6 +154,18 @@ void test("toMongoQuery", async () => {
       },
     ],
     ["CASEFOLD(Param1) LIKE 'Value'", false],
+    ["CASEFOLD(Param1) = '😀' AND CASEFOLD(Param1) LIKE '__'", false],
+    [
+      "Param1 LIKE '%😀b%'",
+      {
+        "Param1._value": {
+          $regularExpression: {
+            options: "s",
+            pattern: "^(?:[^😀]*+😀(?!b))*+[^😀]*+😀b",
+          },
+        },
+      },
+    ],
     [
       "(Param1 LIKE 'value') IS NULL",
       { "Param1._value": { $not: { $type: "string" } } },

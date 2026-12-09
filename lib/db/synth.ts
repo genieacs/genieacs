@@ -400,7 +400,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
           !(rhs instanceof Expression.Literal && typeof rhs.value === "string")
         )
           throw new Error("Invalid query expression");
-        return this.getLikeMinterms(exp.left, rhs.value.split(""), truthy);
+        return this.getLikeMinterms(exp.left, [...rhs.value], truthy);
       }
 
       if (!(exp.right instanceof Expression.Literal))

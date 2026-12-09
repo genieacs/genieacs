@@ -722,7 +722,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
 
           const value = like.fn ? changeCase(like.fn, rhs) : rhs;
 
-          const matches = likeMatches(like.rhs, value, like.esc);
+          const matches = likeMatches(like.pattern, value);
           const eqVar = this.getVar(compare);
 
           if (matches) {
