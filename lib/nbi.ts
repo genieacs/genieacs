@@ -294,6 +294,9 @@ async function handler(
         try {
           task = JSON.parse(body.toString());
           task.device = deviceId;
+          // Validate here so an invalid task yields 400 instead of an
+          // uncaught exception in insertTasks()
+          apiFunctions.sanitizeTask(task);
         } catch (err) {
           if (!(err instanceof Error)) throw err;
           response.writeHead(400);

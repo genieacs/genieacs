@@ -250,7 +250,7 @@ export async function awaitSessionEnd(
   return awaitSessionEnd(deviceId, timeout);
 }
 
-function sanitizeTask(task: any): void {
+export function sanitizeTask(task: any): void {
   task.timestamp = new Date(task.timestamp || Date.now());
   if (task.expiry) {
     if (task.expiry instanceof Date || isNaN(task.expiry))
