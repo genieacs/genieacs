@@ -93,9 +93,8 @@ function* findIsNullDeps(exp: Expression): IterableIterator<Expression> {
       yield* findIsNullDeps(exp.right);
     }
   } else if (exp instanceof Expression.FunctionCall) {
-    if (exp.name === "NOW") return;
-    else if ([...CASE_FUNCTIONS, "ROUND"].includes(exp.name) || asType(exp))
-      yield exp;
+    // Any function but NOW() can be NULL, as EXT() is on a fault
+    if (exp.name !== "NOW") yield exp;
   } else if (exp instanceof Expression.Cast && exp.type !== "NUMBER") {
     yield* findIsNullDeps(exp.operand);
   } else yield exp;
