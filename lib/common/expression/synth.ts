@@ -146,8 +146,8 @@ export abstract class Clause {
   *getNullables(): IterableIterator<Clause.IsNull> {
     const exp = this.expression();
     for (const e of findIsNullDeps(exp)) {
-      if (e === exp) yield new Clause.IsNull(this);
-      else yield new Clause.IsNull(new Clause.Exp(e));
+      if (e === exp) yield new Clause.IsNullVar(this);
+      else yield new Clause.IsNullVar(new Clause.Exp(e));
     }
   }
   toString(): string {
@@ -232,11 +232,12 @@ export namespace Clause {
     *getNullables(): IterableIterator<IsNull> {
       // Never returns null
     }
+  }
+
+  // IS NULL as a minimizer variable, printed without simplifying
+  export class IsNullVar extends IsNull {
     expression(): Expression {
-      const nullables = [...this.operand.getNullables()];
-      if (nullables.length === 1 && nullables[0].operand === this.operand)
-        return new Expression.Unary("IS NULL", this.operand.expression());
-      return super.expression();
+      return new Expression.Unary("IS NULL", this.operand.expression());
     }
   }
 
@@ -788,7 +789,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
         while (stack.length) {
           for (const o of nullOperands(stack.pop()!)) {
             for (const d of findIsNullDeps(o)) {
-              const n = this.getVar(new Clause.IsNull(new Clause.Exp(d)));
+              const n = this.getVar(new Clause.IsNullVar(new Clause.Exp(d)));
               dcSet.push([(n << 2) ^ 3, (v << 2) ^ 2]);
               stack.push(d);
             }

@@ -149,6 +149,7 @@ void test("minimize", () => {
     ["decimal IS NOT NULL AND decimal = 1", "(decimal = 1) IS TRUE"],
     ["EXT('a') IS NULL", 'EXT("a") IS NULL'],
     ["(NOW() > 5) IS TRUE", "NOW() > 5"],
+    ["(decimal > 1 OR decimal IS NULL) IS NULL", "FALSE"],
     ["(AS_NUMBER(decimal) > 4 AND decimal < 3) IS TRUE", "FALSE"],
     [
       "CASE WHEN (decimal > 1) IS TRUE THEN string END",

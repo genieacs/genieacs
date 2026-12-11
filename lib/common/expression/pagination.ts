@@ -71,7 +71,7 @@ function getCover(
 
   if (sort > 0) {
     const lhs = new Clause.Exp(new Expression.Parameter(Path.parse(param)));
-    const isNull = context.getVar(new Clause.IsNull(lhs));
+    const isNull = context.getVar(new Clause.IsNullVar(lhs));
     cov.push((isNull << 2) ^ 2);
   }
 
