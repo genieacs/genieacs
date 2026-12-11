@@ -82,8 +82,8 @@ export abstract class Expression {
     if (folded === null)
       result = new Expression.Binary(
         "AND",
-        new Expression.Literal(null),
         result,
+        new Expression.Literal(null),
       );
     else if (!hasType(result, "boolean"))
       result = new Expression.Cast(result, "BOOLEAN");
@@ -125,8 +125,8 @@ export abstract class Expression {
     if (folded === null)
       result = new Expression.Binary(
         "OR",
-        new Expression.Literal(null),
         result,
+        new Expression.Literal(null),
       );
     else if (!hasType(result, "boolean"))
       result = new Expression.Cast(result, "BOOLEAN");

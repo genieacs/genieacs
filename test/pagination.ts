@@ -100,7 +100,9 @@ function testPaginate(
   assert.ok(!covers(q1, capped));
   const cappedMatches = query(capped, sort);
   assert.deepStrictEqual(cappedMatches, [...fulfilledMatches, ...nextMatches]);
-  const min = minimize(Expression.or(q1, capped));
+  const min = minimize(
+    new Expression.Unary("IS TRUE", Expression.or(q1, capped)),
+  );
   testPaginate(min, q2, sort);
 }
 
@@ -184,7 +186,9 @@ function testChunkedSubtract(
     }
 
     for (const id of diffIds) fetched.add(id);
-    coverage = minimize(Expression.or(coverage, diff));
+    coverage = minimize(
+      new Expression.Unary("IS TRUE", Expression.or(coverage, diff)),
+    );
     assert.ok(
       covers(coverage, bounded),
       `bounded region not covered after fetch (round ${round}): ${ctx}`,

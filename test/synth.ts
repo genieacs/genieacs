@@ -73,6 +73,7 @@ void test("minimize", () => {
   cases.push("1 / decimal > 1 OR NOT 1 / decimal > 1");
   cases.push("string % decimal > 1 OR NOT string % decimal > 1");
   cases.push("decimal = FALSE AND decimal <> 0");
+  cases.push("(decimal = 1 AND decimal = 2) = FALSE");
   cases.push("CAST(decimal = 1 OR string = '' AS NUMBER) AND decimal IS NULL");
   cases.push("(decimal > 0) IS TRUE");
   cases.push("(decimal = 10) IS NOT TRUE");
@@ -111,7 +112,9 @@ void test("minimize", () => {
 
   for (const c of cases) {
     const res1 = query(c);
-    const min = minimize(Expression.parse(c), true).toString();
+    const min = minimize(
+      new Expression.Unary("IS TRUE", Expression.parse(c)),
+    ).toString();
     const res2 = query(min);
     assert.strictEqual(setsEqual(res1, res2), true);
   }
@@ -128,9 +131,9 @@ void test("minimize", () => {
       "(UPPER(string) LIKE 'A%') IS NULL OR string IS NULL",
       '(UPPER(string) LIKE "A%") IS NULL',
     ],
-    ["AS_NUMBER(decimal) > 4 AND decimal < 3", "FALSE"],
+    ["AS_NUMBER(decimal) > 4 AND decimal < 3", "decimal IS NULL AND NULL"],
     ["AS_NUMBER(decimal) > 4 OR decimal > 4", "decimal > 4"],
-    ["decimal < 3 AND AS_NUMBER(decimal) IS NOT NULL", "decimal < 3"],
+    ["decimal < 3 AND AS_NUMBER(decimal) IS NOT NULL", "(decimal < 3) IS TRUE"],
     [
       "AS_NUMBER(string) IS NOT NULL AND AS_STRING(string) IS NOT NULL",
       "FALSE",
@@ -140,8 +143,20 @@ void test("minimize", () => {
       "CASEFOLD(string) LIKE 'a%' OR string = 'Ac'",
       'CASEFOLD(string) LIKE "a%"',
     ],
-    ["CASEFOLD(string) IS NULL AND string = 'a'", "FALSE"],
-    ["(decimal * 2) IS NULL AND decimal = 5", "FALSE"],
+    ["CASEFOLD(string) IS NULL AND string = 'a'", "string IS NULL AND NULL"],
+    ["(decimal * 2) IS NULL AND decimal = 5", "decimal IS NULL AND NULL"],
+    ["decimal = 1 AND decimal = 2", "decimal IS NULL AND NULL"],
+    ["decimal IS NOT NULL AND decimal = 1", "(decimal = 1) IS TRUE"],
+    ["(NOW() > 5) IS TRUE", "NOW() > 5"],
+    ["(AS_NUMBER(decimal) > 4 AND decimal < 3) IS TRUE", "FALSE"],
+    [
+      "CASE WHEN (decimal > 1) IS TRUE THEN string END",
+      "CASE WHEN decimal > 1 THEN string END",
+    ],
+    [
+      "(CASE WHEN decimal > 1 THEN string = 'a' ELSE decimal < 0 END) IS TRUE",
+      '(string = "a" AND decimal > 1 OR decimal < 0) IS TRUE',
+    ],
   ];
   for (const [input, output] of valueCases)
     assert.strictEqual(minimize(Expression.parse(input)).toString(), output);
@@ -231,7 +246,7 @@ void test("LIKE-Compare DC set relationships", () => {
   const eqExpr = Expression.parse("string = 'a'");
   const conjExpr: Expression = new Expression.Binary("AND", eqExpr, likeExpr);
   assert.strictEqual(
-    isFalse(minimize(conjExpr, true)),
+    isFalse(minimize(new Expression.Unary("IS TRUE", conjExpr))),
     false,
     "(string = 'a') AND (string LIKE 'a%') should NOT minimize to false",
   );
@@ -243,7 +258,7 @@ void test("LIKE-Compare DC set relationships", () => {
     likeExpr,
   );
   assert.strictEqual(
-    isFalse(minimize(conjNonMatch, true)),
+    isFalse(minimize(new Expression.Unary("IS TRUE", conjNonMatch))),
     true,
     "(string = 'b') AND (string LIKE 'a%') should minimize to false",
   );
@@ -255,7 +270,7 @@ void test("LIKE-Compare DC set with range operators", () => {
   const ltExpr = Expression.parse("string < 'abc'");
   const ltConj: Expression = new Expression.Binary("AND", ltExpr, likeExpr);
   assert.strictEqual(
-    isFalse(minimize(ltConj, true)),
+    isFalse(minimize(new Expression.Unary("IS TRUE", ltConj))),
     true,
     "(string < 'abc') AND (string LIKE 'abc%') should be false",
   );
@@ -263,7 +278,7 @@ void test("LIKE-Compare DC set with range operators", () => {
   const ltExpr2 = Expression.parse("string < 'abd'");
   const ltConj2: Expression = new Expression.Binary("AND", ltExpr2, likeExpr);
   assert.strictEqual(
-    isFalse(minimize(ltConj2, true)),
+    isFalse(minimize(new Expression.Unary("IS TRUE", ltConj2))),
     false,
     "(string < 'abd') AND (string LIKE 'abc%') should NOT be false",
   );
@@ -271,7 +286,7 @@ void test("LIKE-Compare DC set with range operators", () => {
   const gtExpr = Expression.parse("string > 'abd'");
   const gtConj: Expression = new Expression.Binary("AND", gtExpr, likeExpr);
   assert.strictEqual(
-    isFalse(minimize(gtConj, true)),
+    isFalse(minimize(new Expression.Unary("IS TRUE", gtConj))),
     true,
     "(string > 'abd') AND (string LIKE 'abc%') should be false",
   );
@@ -279,7 +294,7 @@ void test("LIKE-Compare DC set with range operators", () => {
   const gtExpr2 = Expression.parse("string > 'abc'");
   const gtConj2: Expression = new Expression.Binary("AND", gtExpr2, likeExpr);
   assert.strictEqual(
-    isFalse(minimize(gtConj2, true)),
+    isFalse(minimize(new Expression.Unary("IS TRUE", gtConj2))),
     false,
     "(string > 'abc') AND (string LIKE 'abc%') should NOT be false",
   );

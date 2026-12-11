@@ -130,11 +130,7 @@ export abstract class Clause {
     res: number,
   ): Minterm[];
   expression(): Expression {
-    if (this._expression !== undefined) return this._expression;
-    const context = createSynthContext();
-    const minterms = this.getMinterms(context, 0b100);
-    const minimized = context.minimize(minterms);
-    this._expression = context.toExpression(minimized) as Expression;
+    if (this._expression === undefined) this._expression = synthesize(this);
     return this._expression;
   }
   isBoolean(): boolean {
@@ -773,7 +769,8 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
     for (const v of whitelist) {
       const clause = this.getClause(v);
       const nullables = [...clause!.getNullables()].map((c) => this.getVar(c));
-      if (nullables.length) {
+      // IsNull variables have no NULL state to rule out
+      if (!(clause instanceof Clause.IsNull)) {
         dcSet.push([
           ...nullables.map((n) => (n << 2) ^ 2),
           (v << 2) ^ 0,
@@ -949,6 +946,54 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
   }
 }
 
+// TRUE where the clause is, and NULL or FALSE elsewhere
+function whereTrue(clause: Clause): Expression {
+  const context = createSynthContext();
+  return context.toExpression(
+    context.minimize(clause.getMinterms(context, 0b100)),
+  );
+}
+
+// Whether the printed literal can be NULL, unless getDcSet() rules it out
+function nullable(context: SynthContext, i: number): boolean {
+  return !!(i & 1) && !(context.getClause(i >> 2) instanceof Clause.IsNull);
+}
+
+// Where toExpression(sop) isn't FALSE
+function notFalse(context: SynthContext, sop: Minterm[]): Minterm[] {
+  return sop.map((m) => m.map((i) => (nullable(context, i) ? i ^ 3 : i)));
+}
+
+// Whether m1 is in m2, where it's possible
+function covered(context: SynthContext, m1: Minterm[], m2: Minterm[]): boolean {
+  return tautology([
+    ...context.sanitizeMinterms([...complement(m1), ...m2]),
+    ...context.getDcSet([...m1, ...m2]),
+  ]);
+}
+
+// TRUE, FALSE and NULL where the clause is
+function synthesize(clause: Clause): Expression {
+  const context = createSynthContext();
+  const t = clause.getMinterms(context, 0b100);
+  const n = clause.getMinterms(context, 0b001);
+  const es = context.minimize(t);
+  let e = context.toExpression(es);
+  let ef = notFalse(context, es);
+  // NULL where the clause is FALSE, so it's made never NULL
+  if (!covered(context, ef, [...t, ...n])) {
+    e = reduce(new Expression.Unary("IS TRUE", e));
+    ef = [];
+  }
+  // NULL AND g is NULL where g isn't FALSE, so g is FALSE where the clause is
+  const gs = context.minimize(n, context.sanitizeMinterms([...t, ...ef]));
+  if (!gs.length) return e;
+  let g = context.toExpression(gs);
+  if (!covered(context, notFalse(context, gs), [...t, ...n]))
+    g = reduce(new Expression.Unary("IS TRUE", g));
+  return Expression.or(e, Expression.and(new Expression.Literal(null), g));
+}
+
 // Classes aren't hoisted in JS but functions are. This function is used to
 // create a new SynthContext instance from inside the Clause class.
 export function createSynthContext(): SynthContext {
@@ -1041,10 +1086,8 @@ export function likeDisjoint(pat1: string[], pat2: string[]): boolean {
   return true;
 }
 
-export function minimize(expr: Expression, boolean = false): Expression {
-  let synth = Clause.fromExpression(normalize(expr));
-  if (boolean) synth = new Clause.Not(new Clause.Not(synth));
-  return synth.expression();
+export function minimize(expr: Expression): Expression {
+  return Clause.fromExpression(normalize(expr)).expression();
 }
 
 export function unionDiff(
@@ -1059,7 +1102,7 @@ export function unionDiff(
   const synth2 = Clause.fromExpression(expr2);
 
   if (expr1 instanceof Expression.Literal && !expr1.value) {
-    const e = synth2.expression();
+    const e = whereTrue(synth2);
     return [e, e];
   }
 
@@ -1145,10 +1188,8 @@ export function subtract(expr1: Expression, expr2: Expression): Expression {
     return new Expression.Literal(false);
 
   expr1 = normalize(expr1);
-  if (expr1 instanceof Expression.Literal && !expr1.value) {
-    const synth2 = Clause.fromExpression(expr2);
-    return synth2.expression();
-  }
+  if (expr1 instanceof Expression.Literal && !expr1.value)
+    return whereTrue(Clause.fromExpression(expr2));
 
   if (expr1 instanceof Expression.Literal && expr1.value)
     return new Expression.Literal(false);
