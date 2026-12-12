@@ -208,7 +208,34 @@ void test("normalize arithmetic in comparisons", () => {
 });
 
 void test("normalize CASE", () => {
-  const cases = [["COALESCE(NOW(), z)", "NOW()"]];
+  const cases = [
+    ["COALESCE(NOW(), z)", "NOW()"],
+    [
+      "CASE WHEN a THEN CASE WHEN b THEN 1 WHEN c THEN 2 ELSE 3 END ELSE 4 END",
+      "CASE WHEN a AND b THEN 1 WHEN a AND c THEN 2 WHEN a THEN 3 ELSE 4 END",
+    ],
+    [
+      "COALESCE(CASE WHEN a THEN 1 ELSE 2 END, z)",
+      "CASE WHEN a THEN 1 ELSE 2 END",
+    ],
+    ["COALESCE(a, TRUE)", "CASE WHEN a IS NOT NULL THEN a ELSE TRUE END"],
+    [
+      "CASE WHEN a THEN CASE WHEN (CASE WHEN b THEN c ELSE d END) THEN 1 END END",
+      "CASE WHEN CASE WHEN b THEN a AND c ELSE a AND d END THEN 1 WHEN a THEN NULL END",
+    ],
+    [
+      "CASE WHEN a THEN UPPER(b) ELSE 1 END + 1",
+      "CASE WHEN a THEN NULL ELSE 2 END",
+    ],
+    [
+      "(CASE WHEN a THEN b ELSE c END) AND (x AND y)",
+      "CASE WHEN a THEN b AND x AND y ELSE c AND x AND y END",
+    ],
+    [
+      "(CASE WHEN a THEN 1 END) + (CASE WHEN (CASE WHEN b THEN c END) THEN 2 END)",
+      "CASE WHEN CASE WHEN b THEN a AND c ELSE a AND NULL END THEN 3 WHEN a THEN NULL END",
+    ],
+  ];
   for (const [input, output] of cases)
     assert.strictEqual(normalize(Expression.parse(input)).toString(), output);
 });

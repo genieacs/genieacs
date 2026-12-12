@@ -277,13 +277,6 @@ const SWAPPED_OPS: Record<string, string> = {
   "<=": ">=",
 };
 
-function cartesianProduct<T>(arrays: T[][]): T[][] {
-  return arrays.reduce<T[][]>(
-    (acc, cur) => acc.flatMap((a) => cur.map((item) => [...a, item])),
-    [[]],
-  );
-}
-
 function toPolynomial(e: Expression): Polynomial | null {
   if (e instanceof Polynomial) return e;
   if (e instanceof Expression.Literal) {
@@ -325,18 +318,37 @@ function fromPolynomial(e: Expression): Expression {
   return e.map(fromPolynomial);
 }
 
+// Maps exp's operands, which reduce() can regroup in an AND or OR chain
+function mapOperands(
+  exp: Expression,
+  fn: (e: Expression) => Expression,
+): Expression {
+  const op = exp instanceof Expression.Binary ? exp.operator : "";
+  const visit = (e: Expression): Expression =>
+    ["AND", "OR"].includes(op) &&
+    e instanceof Expression.Binary &&
+    e.operator === op
+      ? e.map(visit)
+      : fn(e);
+  return exp.map(visit);
+}
+
 function normalizeCallback(exp: Expression): Expression {
   if (exp instanceof Expression.FunctionCall) {
     if (exp.name === "COALESCE") {
       let e: Expression = new Expression.Literal(null);
       for (let i = exp.args.length - 1; i >= 0; --i) {
-        e = new Expression.Conditional(
-          normalizeCallback(new Expression.Unary("IS NOT NULL", exp.args[i])),
-          exp.args[i],
-          e,
+        e = normalizeCallback(
+          new Expression.Conditional(
+            normalizeCallback(
+              reduce(new Expression.Unary("IS NOT NULL", exp.args[i])),
+            ),
+            exp.args[i],
+            e,
+          ),
         );
       }
-      return normalizeCallback(e);
+      return e;
     }
   }
 
@@ -355,12 +367,14 @@ function normalizeCallback(exp: Expression): Expression {
     ) {
       return reduce(
         new Expression.Conditional(
-          reduce(Expression.and(e.condition, e.then.condition)),
+          normalizeCallback(Expression.and(e.condition, e.then.condition)),
           e.then.then,
-          new Expression.Conditional(
-            e.condition,
-            e.then.otherwise,
-            e.otherwise,
+          normalizeCallback(
+            new Expression.Conditional(
+              e.condition,
+              e.then.otherwise,
+              e.otherwise,
+            ),
           ),
         ),
       );
@@ -369,41 +383,24 @@ function normalizeCallback(exp: Expression): Expression {
     return e;
   }
 
-  const combs: [Expression, Expression][][] = [];
-  const callback: (e: Expression) => Expression = (e) => {
-    if (e instanceof Expression.Conditional) {
-      combs[combs.length - 1].push([e.condition, e.then]);
-      callback(e.otherwise);
-    } else {
-      combs[combs.length - 1].push([new Expression.Literal(true), e]);
-    }
-    return e;
-  };
-
-  exp.map((e) => {
-    combs.push([]);
-    callback(e);
+  const cases: Expression.Conditional[] = [];
+  mapOperands(exp, (e) => {
+    if (e instanceof Expression.Conditional) cases.push(e);
     return e;
   });
 
-  if (combs.some((a) => a.length > 1)) {
-    let res: Expression = new Expression.Literal(null);
-    for (const p of cartesianProduct(combs).reverse()) {
-      let condition: Expression = new Expression.Literal(true);
-      const e = reduce(
-        normalizeCallback(
-          exp.map((_, i) => {
-            condition = Expression.and(condition, p[i][0]);
-            return p[i][1];
-          }),
-        ),
-      );
-
-      if (!(condition instanceof Expression.Literal))
-        res = reduce(new Expression.Conditional(condition, e, res));
-      else if (condition.value) res = e;
-    }
-    return res;
+  // One CASE at a time, so the CASE flattening above ANDs the conditions
+  if (cases.length) {
+    const c = cases[0];
+    const branch = (b: Expression): Expression =>
+      normalizeCallback(reduce(mapOperands(exp, (e) => (e === c ? b : e))));
+    return normalizeCallback(
+      new Expression.Conditional(
+        c.condition,
+        branch(c.then),
+        branch(c.otherwise),
+      ),
+    );
   }
 
   if (exp instanceof Expression.FunctionCall && asType(exp) === "number")
