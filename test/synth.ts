@@ -150,6 +150,10 @@ void test("minimize", () => {
     ["EXT('a') IS NULL", 'EXT("a") IS NULL'],
     ["(NOW() > 5) IS TRUE", "NOW() > 5"],
     ["(decimal > 1 OR decimal IS NULL) IS NULL", "FALSE"],
+    [
+      "CASE WHEN string THEN COALESCE(decimal IS NULL, 1) ELSE 2 END",
+      "CASE WHEN string THEN decimal IS NULL ELSE 2 END",
+    ],
     ["(AS_NUMBER(decimal) > 4 AND decimal < 3) IS TRUE", "FALSE"],
     [
       "CASE WHEN (decimal > 1) IS TRUE THEN string END",

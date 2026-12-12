@@ -341,17 +341,28 @@ function normalizeCallback(exp: Expression): Expression {
   }
 
   if (exp instanceof Expression.Conditional) {
-    let e = new Expression.Conditional(
-      fromPolynomial(exp.condition),
-      exp.then,
-      exp.otherwise,
+    const e = reduce(
+      new Expression.Conditional(
+        fromPolynomial(exp.condition),
+        exp.then,
+        exp.otherwise,
+      ),
     );
 
-    if (e.then instanceof Expression.Conditional) {
-      e = new Expression.Conditional(
-        Expression.and(e.condition, e.then.condition),
-        e.then.then,
-        new Expression.Conditional(e.condition, e.then.otherwise, e.otherwise),
+    if (
+      e instanceof Expression.Conditional &&
+      e.then instanceof Expression.Conditional
+    ) {
+      return reduce(
+        new Expression.Conditional(
+          reduce(Expression.and(e.condition, e.then.condition)),
+          e.then.then,
+          new Expression.Conditional(
+            e.condition,
+            e.then.otherwise,
+            e.otherwise,
+          ),
+        ),
       );
     }
 

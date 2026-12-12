@@ -127,6 +127,14 @@ void test("evaluate IS TRUE and IS FALSE", () => {
     ["'0' IS TRUE", "TRUE"],
     ["CAST(a AS BOOLEAN) IS FALSE", "a IS FALSE"],
     ["a = 1 is not true", "(a = 1) IS NOT TRUE"],
+    ["(a IS NULL) IS NOT FALSE", "a IS NULL"],
+    ["(a IS NULL OR b IS TRUE) IS NOT TRUE", "NOT (a IS NULL OR b IS TRUE)"],
+    ["(a IS NULL) IS NULL", "FALSE"],
+    ["COALESCE(a = 1, b IS NULL) IS TRUE", "COALESCE(a = 1, b IS NULL)"],
+    ["COALESCE(a, 0) IS NOT TRUE", "NOT COALESCE(a, 0)"],
+    ["CASE WHEN a THEN 1 ELSE 'b' END IS NULL", "FALSE"],
+    ["(NOW() > 1) IS NOT FALSE", "NOW() > 1"],
+    ["CAST(COALESCE(a, 1) AS STRING) IS NULL", "FALSE"],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(Expression.parse(input).evaluate().toString(), output);
@@ -195,6 +203,12 @@ void test("normalize arithmetic in comparisons", () => {
       "1 / (x + 0.3333333333333333) + 1 / (x + 0.3333333333333333) = 6",
     ],
   ];
+  for (const [input, output] of cases)
+    assert.strictEqual(normalize(Expression.parse(input)).toString(), output);
+});
+
+void test("normalize CASE", () => {
+  const cases = [["COALESCE(NOW(), z)", "NOW()"]];
   for (const [input, output] of cases)
     assert.strictEqual(normalize(Expression.parse(input)).toString(), output);
 });

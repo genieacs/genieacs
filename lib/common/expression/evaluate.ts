@@ -156,6 +156,30 @@ function lacksType(exp: Expression, type: string): boolean {
   return !hasType(exp, type) && TYPE_ORDER.some((t) => hasType(exp, t));
 }
 
+function neverNull(exp: Expression): boolean {
+  if (exp instanceof Expression.Literal) return exp.value != null;
+  if (exp instanceof Expression.Unary)
+    return exp.operator === "NOT"
+      ? neverNull(exp.operand)
+      : exp.operator.startsWith("IS ");
+  if (exp instanceof Expression.Binary)
+    return (
+      ["AND", "OR", "=", "<>", ">", ">=", "<", "<="].includes(exp.operator) &&
+      neverNull(exp.left) &&
+      neverNull(exp.right)
+    );
+  if (exp instanceof Expression.Conditional)
+    return neverNull(exp.then) && neverNull(exp.otherwise);
+  if (exp instanceof Expression.Cast)
+    return exp.type !== "NUMBER" && neverNull(exp.operand);
+  if (exp instanceof Expression.FunctionCall)
+    return (
+      exp.name === "NOW" ||
+      (exp.name === "COALESCE" && exp.args.some(neverNull))
+    );
+  return false;
+}
+
 // The operands, each with a type, where exp is NULL exactly where one doesn't
 // have its type, through nested operations that give the type, or null if exp
 // isn't NULL that way
@@ -198,6 +222,14 @@ export function reduce(exp: Expression): Expression {
   if (exp instanceof Expression.Literal) return exp;
 
   if (exp instanceof Expression.Unary) {
+    const op = exp.operator;
+    if (op.startsWith("IS ") && neverNull(exp.operand)) {
+      if (op.endsWith("NULL"))
+        return new Expression.Literal(op.includes("NOT"));
+      if (op.endsWith("TRUE") === op.includes("NOT"))
+        return reduce(new Expression.Unary("NOT", exp.operand));
+      if (hasType(exp.operand, "boolean")) return exp.operand;
+    }
     if (exp.operator === "NOT") {
       if (exp.operand instanceof Expression.Literal) {
         if (exp.operand.value == null) return exp.operand;
