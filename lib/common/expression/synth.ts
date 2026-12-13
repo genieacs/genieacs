@@ -377,10 +377,7 @@ export namespace Clause {
       for (;;) {
         let minterms = clause.condition.getMinterms(context, 0b100);
         const then = clause.then.expression();
-        if (
-          cases.length &&
-          then.toString(true) === cases[cases.length - 1].then.toString(true)
-        )
+        if (cases.length && then.equals(cases[cases.length - 1].then))
           minterms.push(...cases.pop()!.when);
         minterms = context.minimize(
           minterms,

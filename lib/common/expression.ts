@@ -28,6 +28,19 @@ export abstract class Expression {
     return this._string;
   }
 
+  // Whether this prints the same as e, without printing the parts they share
+  equals(e: Expression): boolean {
+    if (this === e) return true;
+    const hole = new Expression.Literal(null);
+    const as: Expression[] = [];
+    const bs: Expression[] = [];
+    return (
+      this.map((c) => (as.push(c), hole)).toString(true) ===
+        e.map((c) => (bs.push(c), hole)).toString(true) &&
+      as.every((c, i) => c.equals(bs[i]))
+    );
+  }
+
   evaluate<T extends Expression>(fn: (e: Expression) => T = (e) => e as T): T {
     return fn(reduce(this.map((e) => e.evaluate(fn))));
   }

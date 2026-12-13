@@ -221,7 +221,7 @@ void test("normalize CASE", () => {
     ["COALESCE(a, TRUE)", "CASE WHEN a IS NOT NULL THEN a ELSE TRUE END"],
     [
       "CASE WHEN a THEN CASE WHEN (CASE WHEN b THEN c ELSE d END) THEN 1 END END",
-      "CASE WHEN CASE WHEN b THEN a AND c ELSE a AND d END THEN 1 WHEN a THEN NULL END",
+      "CASE WHEN CASE WHEN b THEN a AND c ELSE a AND d END THEN 1 END",
     ],
     [
       "CASE WHEN a THEN UPPER(b) ELSE 1 END + 1",
@@ -233,8 +233,13 @@ void test("normalize CASE", () => {
     ],
     [
       "(CASE WHEN a THEN 1 END) + (CASE WHEN (CASE WHEN b THEN c END) THEN 2 END)",
-      "CASE WHEN CASE WHEN b THEN a AND c ELSE a AND NULL END THEN 3 WHEN a THEN NULL END",
+      "CASE WHEN CASE WHEN b THEN a AND c ELSE a AND NULL END THEN 3 END",
     ],
+    [
+      "CASE WHEN a THEN CASE WHEN b THEN 1 ELSE x + 1 END ELSE x + 1 END",
+      "CASE WHEN a AND b THEN 1 ELSE x + 1 END",
+    ],
+    ["CASE WHEN a THEN 1 + 1 ELSE 2 END", "2"],
   ];
   for (const [input, output] of cases)
     assert.strictEqual(normalize(Expression.parse(input)).toString(), output);

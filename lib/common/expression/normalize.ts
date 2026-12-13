@@ -103,6 +103,11 @@ class Polynomial extends Expression {
     return this;
   }
 
+  // For equals(), which prints nodes alone; not printable inside another node
+  toString(exact = false): string {
+    return this.toExpression().toString(exact);
+  }
+
   public static simplifyTerms(terms: Term[]): Term[] {
     const ts = terms
       .slice()
@@ -360,12 +365,12 @@ function normalizeCallback(exp: Expression): Expression {
         exp.otherwise,
       ),
     );
+    if (!(e instanceof Expression.Conditional)) return e;
 
-    if (
-      e instanceof Expression.Conditional &&
-      e.then instanceof Expression.Conditional
-    ) {
-      return reduce(
+    if (e.then.equals(e.otherwise)) return e.then;
+
+    if (e.then instanceof Expression.Conditional) {
+      return normalizeCallback(
         new Expression.Conditional(
           normalizeCallback(Expression.and(e.condition, e.then.condition)),
           e.then.then,
