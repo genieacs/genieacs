@@ -624,3 +624,9 @@ export function likeMatches(pat: string[], value: string): boolean {
   while (pat[p] === "\\%") ++p;
   return p === pat.length;
 }
+
+// The text before the first wildcard, which every match starts with
+export function likePrefix(pat: string[]): string {
+  const wild = pat.findIndex((c) => c === "\\%" || c === "\\_");
+  return pat.slice(0, wild < 0 ? undefined : wild).join("");
+}

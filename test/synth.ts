@@ -143,6 +143,11 @@ void test("minimize", () => {
       "CASEFOLD(string) LIKE 'a%' OR string = 'Ac'",
       'CASEFOLD(string) LIKE "a%"',
     ],
+    [
+      "(string LIKE 'a%' AND string >= 'a' AND string < 'b') IS TRUE",
+      '(string LIKE "a%") IS TRUE',
+    ],
+    ["(string LIKE 'a_' AND string > 'b') IS TRUE", "FALSE"],
     ["CASEFOLD(string) IS NULL AND string = 'a'", "string IS NULL AND NULL"],
     ["(decimal * 2) IS NULL AND decimal = 5", "decimal IS NULL AND NULL"],
     ["decimal = 1 AND decimal = 2", "decimal IS NULL AND NULL"],

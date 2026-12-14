@@ -1,6 +1,6 @@
 import { espresso, complement, tautology } from "espresso-iisojs";
 import Expression from "../expression.ts";
-import { likeMatches, parseLikePattern } from "./parser.ts";
+import { likeMatches, likePrefix, parseLikePattern } from "./parser.ts";
 import {
   CASE_FUNCTIONS,
   TYPE_ORDER,
@@ -701,64 +701,41 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
     }
 
     for (const [lhsKey, likeGroup] of groupBy(likes, (c) => c.lhs.toString())) {
-      const compareGroupAll = comparisons.filter(
-        (c) => c.lhs.toString() === lhsKey,
-      );
+      // Each string the LIKE's operand is compared with, once
+      const strings = new Map<string, Clause.Compare>();
+      for (const c of comparisons)
+        if (c.lhs.toString() === lhsKey && typeof c.rhs.value === "string")
+          strings.set(c.rhs.value, c);
 
       for (const like of likeGroup) {
-        const likeVar = this.getVar(like);
         if (like.contradiction) continue;
-
-        for (const compare of compareGroupAll.filter((c) => c.op === "=")) {
-          const rhs = compare.rhs.value;
-          if (typeof rhs !== "string") continue;
-
-          const value = like.fn ? changeCase(like.fn, rhs) : rhs;
-
-          const matches = likeMatches(like.pattern, value);
-          const eqVar = this.getVar(compare);
-
-          if (matches) {
-            dcSet.push([(eqVar << 2) ^ 3, (likeVar << 2) ^ 1]);
+        const likeVar = this.getVar(like);
+        const prefix = likePrefix(like.pattern);
+        for (const [v, { lhs, rhs }] of strings) {
+          const compareVar = (op: Clause.Compare["op"]): number =>
+            this.getVar(new Clause.Compare(lhs, op, rhs));
+          const implies = (op: Clause.Compare["op"]): number[] => [
+            (likeVar << 2) ^ 3,
+            (compareVar(op) << 2) ^ 1,
+          ];
+          const excludes = (op: Clause.Compare["op"]): number[] => [
+            (likeVar << 2) ^ 3,
+            (compareVar(op) << 2) ^ 3,
+          ];
+          // = 'fx' implies LIKE 'f%', and = 'x' rules it out
+          if (likeMatches(like.pattern, like.fn ? changeCase(like.fn, v) : v))
             // Don't add eq=true AND like=null as DC; combined with eq=true AND
             // like=false, espresso would treat LIKE as don't-care when eq=true
-          } else {
-            dcSet.push([(eqVar << 2) ^ 3, (likeVar << 2) ^ 3]);
-          }
-        }
-
-        // Prefix patterns like 'abc%' match strings in range [prefix, upperBound),
-        // but not through UPPER or LOWER, as changing case doesn't keep the order
-        const prefix = !like.fn && getPureLikePrefix(like.pattern);
-        if (prefix) {
-          const upperBound = getLikePrefixUpperBound(prefix);
-
-          // string < prefix means it can't match the pattern
-          for (const compare of compareGroupAll.filter((c) => c.op === "<")) {
-            const rhs = compare.rhs.value;
-            if (typeof rhs !== "string") continue;
-
-            const ltVar = this.getVar(compare);
-
-            if (compareStrings(rhs, prefix) <= 0) {
-              dcSet.push([(ltVar << 2) ^ 3, (likeVar << 2) ^ 3]);
-            }
-          }
-
-          // string > upperBound means it can't match the pattern
-          // (string > prefix could still match, e.g., 'abcd' > 'abc' matches 'abc%')
-          if (upperBound) {
-            for (const compare of compareGroupAll.filter((c) => c.op === ">")) {
-              const rhs = compare.rhs.value;
-              if (typeof rhs !== "string") continue;
-
-              const gtVar = this.getVar(compare);
-
-              if (compareStrings(rhs, upperBound) >= 0) {
-                dcSet.push([(gtVar << 2) ^ 3, (likeVar << 2) ^ 3]);
-              }
-            }
-          }
+            dcSet.push([(compareVar("=") << 2) ^ 3, (likeVar << 2) ^ 1]);
+          else dcSet.push(excludes("="));
+          // Changing case changes the order
+          if (like.fn) continue;
+          // Every match starts with the prefix: 'f%' is from 'f' to before 'g'
+          const order = compareStrings(v, prefix);
+          if (order <= 0) dcSet.push(excludes("<"));
+          if (order < 0) dcSet.push(implies(">"));
+          if (order > 0 && !v.startsWith(prefix))
+            dcSet.push(implies("<"), excludes(">"));
         }
       }
     }
@@ -995,47 +972,6 @@ function synthesize(clause: Clause): Expression {
 // create a new SynthContext instance from inside the Clause class.
 export function createSynthContext(): SynthContext {
   return new SynthContext();
-}
-
-function getLikePrefixUpperBound(prefix: string): string | null {
-  if (!prefix) return null;
-
-  // The next code unit in compareStrings() order: up to U+D7FF, U+E000 to
-  // U+FFFF, then the surrogates
-  for (let i = prefix.length - 1; i >= 0; i--) {
-    const c = prefix.charCodeAt(i);
-    if (c === 0xdfff) continue;
-    const next = c === 0xd7ff ? 0xe000 : c === 0xffff ? 0xd800 : c + 1;
-    return prefix.slice(0, i) + String.fromCharCode(next);
-  }
-  return null;
-}
-
-function getPureLikePrefix(pattern: string[]): string | null {
-  if (pattern.length === 0) return null;
-
-  let hasTrailingPercent = false;
-  let prefix = "";
-
-  for (let i = 0; i < pattern.length; i++) {
-    const c = pattern[i];
-    if (c === "\\%") {
-      for (let j = i; j < pattern.length; j++) {
-        if (pattern[j] !== "\\%") return null;
-      }
-      hasTrailingPercent = true;
-      break;
-    } else if (c === "\\_") {
-      return null;
-    } else {
-      prefix += c;
-    }
-  }
-
-  if (!hasTrailingPercent) return null;
-  if (!prefix) return null;
-
-  return prefix;
 }
 
 export function likeImplies(pat1: string[], pat2: string[]): boolean {

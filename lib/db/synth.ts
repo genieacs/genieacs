@@ -1,7 +1,11 @@
 import { Filter } from "mongodb";
 import { EJSON } from "bson";
 import { complement } from "espresso-iisojs";
-import { parseLikePattern } from "../common/expression/parser.ts";
+import {
+  likeMatches,
+  likePrefix,
+  parseLikePattern,
+} from "../common/expression/parser.ts";
 import Expression from "../common/expression.ts";
 import { decodeTag } from "../util.ts";
 import {
@@ -17,6 +21,7 @@ import {
   TYPE_ORDER,
   asType,
   compare,
+  compareStrings,
   typedOperands,
 } from "../common/expression/evaluate.ts";
 
@@ -678,9 +683,42 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       ) as MongoClauseLike[];
       if (likes.length) {
         const isType = this.getVar(new MongoClauseType(parameter, "string"));
+        const strings = new Set(
+          comparisons
+            .filter((c) => c.type === "string")
+            .map((c) => c.value as string),
+        );
         for (let i1 = 0; i1 < likes.length; ++i1) {
           const l1 = likes[i1];
-          dcSet.push([(this.getVar(l1) << 1) ^ 1, (isType << 1) ^ 0]);
+          const like = this.getVar(l1);
+          dcSet.push([(like << 1) ^ 1, (isType << 1) ^ 0]);
+          const prefix = likePrefix(l1.pattern);
+          for (const v of strings) {
+            const compareVar = (op: CompareOp): number =>
+              this.getVar(new MongoClauseCompare(parameter, op, v, "string"));
+            const implies = (op: CompareOp): number[] => [
+              (like << 1) ^ 1,
+              (compareVar(op) << 1) ^ 0,
+            ];
+            const excludes = (op: CompareOp): number[] => [
+              (like << 1) ^ 1,
+              (compareVar(op) << 1) ^ 1,
+            ];
+            // = 'fx' implies LIKE 'f%', and = 'x' rules it out
+            if (likeMatches(l1.pattern, l1.folded ? casefold(v) : v))
+              dcSet.push([(compareVar("$eq") << 1) ^ 1, (like << 1) ^ 0]);
+            else dcSet.push(excludes("$eq"));
+            // Folding case changes the order
+            if (l1.folded) continue;
+            // Every match starts with the prefix: 'f%' is from 'f' to before 'g'
+            const order = compareStrings(v, prefix);
+            if (order <= 0) dcSet.push(implies("$gte"), excludes("$lt"));
+            if (order < 0) dcSet.push(implies("$gt"), excludes("$lte"));
+            if (order > 0 && !v.startsWith(prefix)) {
+              dcSet.push(implies("$lt"), implies("$lte"));
+              dcSet.push(excludes("$gt"), excludes("$gte"));
+            }
+          }
           for (let i2 = i1 + 1; i2 < likes.length; ++i2) {
             const l2 = likes[i2];
             // Only both or neither through CASEFOLD(), as in the synth

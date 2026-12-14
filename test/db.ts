@@ -195,6 +195,24 @@ void test("toMongoQuery", async () => {
       },
     ],
     [
+      "Param1 LIKE 'f%' AND Param1 <> 'x'",
+      {
+        "Param1._value": {
+          $regularExpression: { options: "s", pattern: "^f" },
+        },
+      },
+    ],
+    ["Param1 LIKE 'f%' AND Param1 = 'fx'", { "Param1._value": { $eq: "fx" } }],
+    [
+      "Param1 LIKE 'f%' AND Param1 >= 'f' AND Param1 < 'g'",
+      {
+        "Param1._value": {
+          $regularExpression: { options: "s", pattern: "^f" },
+        },
+      },
+    ],
+    ["Param1 LIKE 'f%' AND Param1 > 'g'", false],
+    [
       "Param1 <> 'value2' OR NOT (Param2 = 'value1' OR Param1 < 'value2')",
       {
         $or: [
