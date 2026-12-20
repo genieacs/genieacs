@@ -371,59 +371,10 @@ export namespace Clause {
       ];
     }
     expression(): Expression {
-      if (this._expression != null) return this._expression;
-      if (this.isBoolean()) {
-        this._expression = new Clause.Not(new Clause.Not(this)).expression();
-        return this._expression;
-      }
-      const context = createSynthContext();
-      const cases: { when: Minterm[]; then: Expression }[] = [];
-      let clause = this as Conditional;
-
-      for (;;) {
-        let minterms = clause.condition.getMinterms(context, 0b100);
-        const then = clause.then.expression();
-        if (cases.length && then.equals(cases[cases.length - 1].then))
-          minterms.push(...cases.pop()!.when);
-        minterms = context.minimize(
-          minterms,
-          cases.flatMap((c) => c.when),
-        );
-        if (minterms.length) {
-          cases.push({ when: minterms, then });
-          if (minterms.length === 1 && !minterms[0].length) break;
-        }
-        if (clause.otherwise instanceof Conditional) clause = clause.otherwise;
-        else
-          clause = new Conditional(
-            new Exp(new Expression.Literal(true)),
-            clause.otherwise,
-            new Exp(new Expression.Literal(null)),
-          );
-      }
-      while (
-        cases.length &&
-        cases[cases.length - 1].then instanceof Expression.Literal &&
-        (cases[cases.length - 1].then as Expression.Literal).value == null
-      )
-        cases.pop();
-      let res: Expression = new Expression.Literal(null);
-      while (cases.length) {
-        const c = cases.pop()!;
-        if (c.when.length === 1 && !c.when[0].length) {
-          res = c.then;
-        } else {
-          res = reduce(
-            new Expression.Conditional(
-              context.toExpression(c.when),
-              c.then,
-              res,
-            ),
-          );
-        }
-      }
-
-      this._expression = res;
+      if (this._expression === undefined)
+        this._expression = this.isBoolean()
+          ? synthesize(this)
+          : synthesizeCase(this);
       return this._expression;
     }
 
@@ -852,7 +803,7 @@ function not(exp: Expression): Expression {
 
 // TRUE where the clause is, and NULL or FALSE elsewhere
 function whereTrue(clause: Clause): Expression {
-  const context = createSynthContext();
+  const context = new SynthContext();
   return context.toExpression(
     context.minimize(clause.getMinterms(context, 0b100)),
   );
@@ -879,7 +830,7 @@ function covered(context: SynthContext, m1: Minterm[], m2: Minterm[]): boolean {
 
 // TRUE, FALSE and NULL where the clause is, as trueExp OR (NULL AND nullExp)
 function synthesize(clause: Clause): Expression {
-  const context = createSynthContext();
+  const context = new SynthContext();
   const trueCubes = clause.getMinterms(context, 0b100);
   const nullCubes = clause.getMinterms(context, 0b001);
   const trueMin = context.minimize(trueCubes);
@@ -905,10 +856,52 @@ function synthesize(clause: Clause): Expression {
   );
 }
 
-// Classes aren't hoisted in JS but functions are. This function is used to
-// create a new SynthContext instance from inside the Clause class.
-export function createSynthContext(): SynthContext {
-  return new SynthContext();
+// The clause as a CASE, each WHEN minimized with the earlier ones as DC
+function synthesizeCase(clause: Clause.Conditional): Expression {
+  const context = new SynthContext();
+  const cases: { when: Minterm[]; then: Expression }[] = [];
+
+  for (;;) {
+    let minterms = clause.condition.getMinterms(context, 0b100);
+    const then = clause.then.expression();
+    if (cases.length && then.equals(cases[cases.length - 1].then))
+      minterms.push(...cases.pop()!.when);
+    minterms = context.minimize(
+      minterms,
+      cases.flatMap((c) => c.when),
+    );
+    if (minterms.length) {
+      cases.push({ when: minterms, then });
+      if (minterms.length === 1 && !minterms[0].length) break;
+    }
+    if (clause.otherwise instanceof Clause.Conditional)
+      clause = clause.otherwise;
+    else
+      clause = new Clause.Conditional(
+        new Clause.Exp(new Expression.Literal(true)),
+        clause.otherwise,
+        new Clause.Exp(new Expression.Literal(null)),
+      );
+  }
+  while (
+    cases.length &&
+    cases[cases.length - 1].then instanceof Expression.Literal &&
+    (cases[cases.length - 1].then as Expression.Literal).value == null
+  )
+    cases.pop();
+  let res: Expression = new Expression.Literal(null);
+  while (cases.length) {
+    const c = cases.pop()!;
+    if (c.when.length === 1 && !c.when[0].length) {
+      res = c.then;
+    } else {
+      res = reduce(
+        new Expression.Conditional(context.toExpression(c.when), c.then, res),
+      );
+    }
+  }
+
+  return res;
 }
 
 export function likeImplies(pat1: string[], pat2: string[]): boolean {
