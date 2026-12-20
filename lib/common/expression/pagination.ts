@@ -1,7 +1,14 @@
 import { complement } from "espresso-iisojs";
 import Expression from "../expression.ts";
 import normalize from "./normalize.ts";
-import { Clause, SynthContext } from "./synth.ts";
+import {
+  Clause,
+  SynthContext,
+  litVar,
+  notFalseLit,
+  notTrueLit,
+  trueLit,
+} from "./synth.ts";
 import Path from "../path.ts";
 
 type Bookmark = Record<string, null | boolean | number | string>;
@@ -72,11 +79,11 @@ function getCover(
   if (sort > 0) {
     const lhs = new Clause.Exp(new Expression.Parameter(Path.parse(param)));
     const isNull = context.getVar(new Clause.IsNullVar(lhs));
-    cov.push((isNull << 2) ^ 2);
+    cov.push(notTrueLit(isNull));
   }
 
   for (const m of minterm) {
-    const clause = context.getClause(m >>> 2);
+    const clause = context.getClause(litVar(m));
     if (clause instanceof Clause.IsNull) {
       if (!(clause.operand instanceof Clause.Exp)) continue;
       if (!(clause.operand.exp instanceof Expression.Parameter)) continue;
@@ -100,7 +107,7 @@ function getCover(
         ) {
           const c = new Clause.Compare(clause.lhs, ">", clause.rhs);
           const v = context.getVar(c);
-          cov.push((v << 2) ^ 3);
+          cov.push(trueLit(v));
         }
       } else if (sort < 0) {
         if (
@@ -110,7 +117,7 @@ function getCover(
         ) {
           const c = new Clause.Compare(clause.lhs, "<", clause.rhs);
           const v = context.getVar(c);
-          cov.push((v << 2) ^ 0);
+          cov.push(notFalseLit(v));
         }
       }
     }

@@ -15,6 +15,13 @@ import normalize from "./normalize.ts";
 
 type Minterm = number[];
 
+// Literals of a variable's TRUE and FALSE bits; NULL is neither bit set
+export const trueLit = (v: number): number => (v << 2) ^ 3;
+export const notTrueLit = (v: number): number => (v << 2) ^ 2;
+export const falseLit = (v: number): number => (v << 2) ^ 1;
+export const notFalseLit = (v: number): number => v << 2;
+export const litVar = (lit: number): number => lit >> 2;
+
 export abstract class SynthContextBase<
   T extends { toString: () => string } = { toString: () => string },
   U extends { toString: () => string } = { toString: () => string },
@@ -514,17 +521,17 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
     const v = this.getVar(clause);
     switch (res & 0b111) {
       case 0b100:
-        return [[(v << 2) ^ 3]];
+        return [[trueLit(v)]];
       case 0b010:
-        return [[(v << 2) ^ 1]];
+        return [[falseLit(v)]];
       case 0b001:
-        return [[v << 2, (v << 2) ^ 2]];
+        return [[notFalseLit(v), notTrueLit(v)]];
       case 0b110:
-        return [[(v << 2) ^ 3], [(v << 2) ^ 1]];
+        return [[trueLit(v)], [falseLit(v)]];
       case 0b101:
-        return [[(v << 2) ^ 3], [v << 2, (v << 2) ^ 2]];
+        return [[trueLit(v)], [notFalseLit(v), notTrueLit(v)]];
       case 0b011:
-        return [[(v << 2) ^ 1], [v << 2, (v << 2) ^ 2]];
+        return [[falseLit(v)], [notFalseLit(v), notTrueLit(v)]];
       default:
         throw new Error("Invalid minterms");
     }
@@ -533,7 +540,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
   getDcSet(minterms: Minterm[]): number[][] {
     const dcSet: number[][] = [];
 
-    const whitelist = new Set([...minterms.flat()].map((v) => v >> 2));
+    const whitelist = new Set(minterms.flat().map(litVar));
 
     // AS_NUMBER(x) and the like are TRUE or FALSE as x is where not NULL
     for (const v of [...whitelist]) {
@@ -544,7 +551,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
       const x = this.getVar(
         new Clause.Compare(new Clause.Exp(arg), c.op, c.rhs),
       );
-      dcSet.push([(v << 2) ^ 3, (x << 2) ^ 2], [(v << 2) ^ 1, (x << 2) ^ 0]);
+      dcSet.push([trueLit(v), notTrueLit(x)], [falseLit(v), notFalseLit(x)]);
       whitelist.add(x);
     }
 
@@ -577,11 +584,11 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
       const entries = [...nulls];
       for (const [i, [n1, t1]] of entries.entries()) {
         for (const [n2, t2] of entries.slice(i + 1)) {
-          if (t1 !== t2) dcSet.push([(n1 << 2) ^ 2, (n2 << 2) ^ 2]);
+          if (t1 !== t2) dcSet.push([notTrueLit(n1), notTrueLit(n2)]);
           else
             dcSet.push(
-              [(n1 << 2) ^ 2, (n2 << 2) ^ 3],
-              [(n1 << 2) ^ 3, (n2 << 2) ^ 2],
+              [notTrueLit(n1), trueLit(n2)],
+              [trueLit(n1), notTrueLit(n2)],
             );
         }
       }
@@ -597,10 +604,10 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
         }[c.op];
         for (const i of [0, 1]) {
           const [lo, hi] = ranges.slice(i * 2);
-          const lit = (x << 2) ^ (i ? 1 : 3);
+          const lit = i ? falseLit(x) : trueLit(x);
           for (const [n, u] of nulls) {
-            if (u < lo || u > hi) dcSet.push([(n << 2) ^ 2, lit]);
-            else if (lo === hi) dcSet.push([(n << 2) ^ 3, lit]);
+            if (u < lo || u > hi) dcSet.push([notTrueLit(n), lit]);
+            else if (lo === hi) dcSet.push([trueLit(n), lit]);
           }
         }
       }
@@ -620,10 +627,10 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
         const gt = this.getVar(new Clause.Compare(lhs, ">", v));
         const lt = this.getVar(new Clause.Compare(lhs, "<", v));
 
-        dcSet.push([(eq << 2) ^ 3, (gt << 2) ^ 3]);
-        dcSet.push([(lt << 2) ^ 3, (gt << 2) ^ 3]);
-        dcSet.push([(lt << 2) ^ 3, (eq << 2) ^ 3]);
-        dcSet.push([(lt << 2) ^ 1, (eq << 2) ^ 1, (gt << 2) ^ 1]);
+        dcSet.push([trueLit(eq), trueLit(gt)]);
+        dcSet.push([trueLit(lt), trueLit(gt)]);
+        dcSet.push([trueLit(lt), trueLit(eq)]);
+        dcSet.push([falseLit(lt), falseLit(eq), falseLit(gt)]);
 
         const negEquivOp = [lt, eq, gt].filter((o) => !whitelist.has(o));
         if (negEquivOp.length === 1) whitelist.add(negEquivOp[0]);
@@ -641,20 +648,20 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
 
           // This is the minimum clauses required if all relavent vars
           // were included in the DC set.
-          // dcSet.push([(eq << 2) ^ 3, (eq2 << 2) ^ 3]);
-          // dcSet.push([(lt << 2) ^ 1, (gt2 << 2) ^ 1]);
+          // dcSet.push([trueLit(eq), trueLit(eq2)]);
+          // dcSet.push([falseLit(lt), falseLit(gt2)]);
 
           // But we use non-minimal set because intermediate vars
           // between any two may not be present in the DC set.
-          dcSet.push([(gt2 << 2) ^ 1, (lt << 2) ^ 1]);
-          dcSet.push([(eq2 << 2) ^ 3, (lt << 2) ^ 1]);
-          dcSet.push([(lt2 << 2) ^ 3, (lt << 2) ^ 1]);
-          dcSet.push([(gt2 << 2) ^ 1, (gt << 2) ^ 3]);
-          dcSet.push([(gt2 << 2) ^ 1, (eq << 2) ^ 3]);
-          dcSet.push([(eq2 << 2) ^ 3, (gt << 2) ^ 3]);
-          dcSet.push([(eq2 << 2) ^ 3, (eq << 2) ^ 3]);
-          dcSet.push([(lt2 << 2) ^ 3, (gt << 2) ^ 3]);
-          dcSet.push([(lt2 << 2) ^ 3, (eq << 2) ^ 3]);
+          dcSet.push([falseLit(gt2), falseLit(lt)]);
+          dcSet.push([trueLit(eq2), falseLit(lt)]);
+          dcSet.push([trueLit(lt2), falseLit(lt)]);
+          dcSet.push([falseLit(gt2), trueLit(gt)]);
+          dcSet.push([falseLit(gt2), trueLit(eq)]);
+          dcSet.push([trueLit(eq2), trueLit(gt)]);
+          dcSet.push([trueLit(eq2), trueLit(eq)]);
+          dcSet.push([trueLit(lt2), trueLit(gt)]);
+          dcSet.push([trueLit(lt2), trueLit(eq)]);
         }
       }
     }
@@ -668,7 +675,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
       for (let i1 = 0; i1 < clauses.length; ++i1) {
         const l1 = clauses[i1];
         if (l1.contradiction) {
-          dcSet.push([(this.getVar(l1) << 2) ^ 3]);
+          dcSet.push([trueLit(this.getVar(l1))]);
           continue;
         }
         for (let i2 = i1 + 1; i2 < clauses.length; ++i2) {
@@ -679,27 +686,18 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
           const p1 = l1.pattern;
           const p2 = l2.pattern;
           if (likeDisjoint(p1, p2)) {
-            dcSet.push([
-              (this.getVar(l1) << 2) ^ 3,
-              (this.getVar(l2) << 2) ^ 3,
-            ]);
+            dcSet.push([trueLit(this.getVar(l1)), trueLit(this.getVar(l2))]);
           } else if (likeImplies(p1, p2)) {
+            dcSet.push([notTrueLit(this.getVar(l1)), trueLit(this.getVar(l2))]);
             dcSet.push([
-              (this.getVar(l1) << 2) ^ 2,
-              (this.getVar(l2) << 2) ^ 3,
-            ]);
-            dcSet.push([
-              (this.getVar(l1) << 2) ^ 1,
-              (this.getVar(l2) << 2) ^ 0,
+              falseLit(this.getVar(l1)),
+              notFalseLit(this.getVar(l2)),
             ]);
           } else if (likeImplies(p2, p1)) {
+            dcSet.push([trueLit(this.getVar(l1)), notTrueLit(this.getVar(l2))]);
             dcSet.push([
-              (this.getVar(l1) << 2) ^ 3,
-              (this.getVar(l2) << 2) ^ 2,
-            ]);
-            dcSet.push([
-              (this.getVar(l1) << 2) ^ 0,
-              (this.getVar(l2) << 2) ^ 1,
+              notFalseLit(this.getVar(l1)),
+              falseLit(this.getVar(l2)),
             ]);
           }
         }
@@ -721,18 +719,18 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
           const compareVar = (op: Clause.Compare["op"]): number =>
             this.getVar(new Clause.Compare(lhs, op, rhs));
           const implies = (op: Clause.Compare["op"]): number[] => [
-            (likeVar << 2) ^ 3,
-            (compareVar(op) << 2) ^ 1,
+            trueLit(likeVar),
+            falseLit(compareVar(op)),
           ];
           const excludes = (op: Clause.Compare["op"]): number[] => [
-            (likeVar << 2) ^ 3,
-            (compareVar(op) << 2) ^ 3,
+            trueLit(likeVar),
+            trueLit(compareVar(op)),
           ];
           // = 'fx' implies LIKE 'f%', and = 'x' rules it out
           if (likeMatches(like.pattern, like.fn ? changeCase(like.fn, v) : v))
             // Don't add eq=true AND like=null as DC; combined with eq=true AND
             // like=false, espresso would treat LIKE as don't-care when eq=true
-            dcSet.push([(compareVar("=") << 2) ^ 3, (likeVar << 2) ^ 1]);
+            dcSet.push([trueLit(compareVar("=")), falseLit(likeVar)]);
           else dcSet.push(excludes("="));
           // Changing case changes the order
           if (like.fn) continue;
@@ -752,15 +750,15 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
       // An IsNull variable only uses its TRUE bit, so needs neither rule
       if (!(clause instanceof Clause.IsNull)) {
         // Never both TRUE and FALSE
-        dcSet.push([(v << 2) ^ 3, (v << 2) ^ 1]);
+        dcSet.push([trueLit(v), falseLit(v)]);
         dcSet.push([
-          ...nullables.map((n) => (n << 2) ^ 2),
-          (v << 2) ^ 0,
-          (v << 2) ^ 2,
+          ...nullables.map(notTrueLit),
+          notFalseLit(v),
+          notTrueLit(v),
         ]);
         for (const n of nullables) {
-          dcSet.push([(n << 2) ^ 3, (v << 2) ^ 1]);
-          dcSet.push([(n << 2) ^ 3, (v << 2) ^ 3]);
+          dcSet.push([trueLit(n), falseLit(v)]);
+          dcSet.push([trueLit(n), trueLit(v)]);
           whitelist.add(n);
         }
       }
@@ -772,7 +770,7 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
           for (const o of nullOperands(stack.pop()!)) {
             for (const d of findIsNullDeps(o)) {
               const n = this.getVar(new Clause.IsNullVar(new Clause.Exp(d)));
-              dcSet.push([(n << 2) ^ 3, (v << 2) ^ 2]);
+              dcSet.push([trueLit(n), notTrueLit(v)]);
               stack.push(d);
             }
           }
@@ -781,12 +779,12 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
           if (clause.operand.exp instanceof Expression.Parameter) {
             const str = clause.operand.exp.path.toString();
             if (str === "DeviceID.ID" || str === "_id")
-              dcSet.push([(v << 2) ^ 3]);
+              dcSet.push([trueLit(v)]);
           }
         }
       }
     }
-    return dcSet.filter((m) => m.every((v) => whitelist.has(v >> 2)));
+    return dcSet.filter((m) => m.every((i) => whitelist.has(litVar(i))));
   }
 
   bias(a: number, b: number): number {
@@ -800,8 +798,10 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
     cubes: for (const cube of sop) {
       // A bit for each of a variable's literals: not FALSE, FALSE, not TRUE, TRUE
       const literals = new Map<number, number>();
-      for (const i of cube)
-        literals.set(i >> 2, (literals.get(i >> 2) ?? 0) | (1 << (i & 3)));
+      for (const i of cube) {
+        const v = litVar(i);
+        literals.set(v, (literals.get(v) ?? 0) | (1 << (i & 3)));
+      }
       let conjs: Expression = new Expression.Literal(true);
       for (const [v, bits] of literals) {
         const clause = this.getClause(v);
@@ -860,7 +860,7 @@ function whereTrue(clause: Clause): Expression {
 
 // Whether the printed literal can be NULL, unless getDcSet() rules it out
 function nullable(context: SynthContext, i: number): boolean {
-  return !!(i & 1) && !(context.getClause(i >> 2) instanceof Clause.IsNull);
+  return !!(i & 1) && !(context.getClause(litVar(i)) instanceof Clause.IsNull);
 }
 
 // Where toExpression(sop) isn't FALSE
