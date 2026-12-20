@@ -142,13 +142,11 @@ export function paginate(
   const expr1Minterms = synth1.getMinterms(context, 0b100);
   const expr2MintermsC = synth2.getMinterms(context, 0b011);
 
-  const gaps = context.sanitizeMinterms(
-    complement([
-      ...expr1Minterms,
-      ...expr2MintermsC,
-      ...context.getDcSet([...expr1Minterms, ...expr2MintermsC]),
-    ]),
-  );
+  const gaps = complement([
+    ...expr1Minterms,
+    ...expr2MintermsC,
+    ...context.getDcSet([...expr1Minterms, ...expr2MintermsC]),
+  ]);
 
   const cover = gaps.flatMap((m) => getCover(context, m, Object.entries(sort)));
   const minterms1 = context.minimize(complement([...cover, ...expr2MintermsC]));

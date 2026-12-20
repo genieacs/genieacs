@@ -54,12 +54,7 @@ export abstract class SynthContextBase<
     return (a & 1) - (b & 1) || b - a;
   }
 
-  sanitizeMinterms(minterms: Minterm[]): Minterm[] {
-    return minterms;
-  }
-
   minimize(minterms: Minterm[], dcSet: Minterm[] = []): Minterm[] {
-    minterms = this.sanitizeMinterms(minterms);
     const canRaise = this.canRaise.bind(this);
     const canLower = this.canLower.bind(this);
     const bias = this.bias.bind(this);
@@ -113,11 +108,15 @@ function nullOperands(exp: Expression): Expression[] {
   return [];
 }
 
-// A clause is built from the opposite operator, then negated
-const OPPOSITES: Record<string, string> = {
+// The operator for NOT a comparison
+const NEGATIONS: Record<string, string> = {
+  "=": "<>",
   "<>": "=",
-  ">=": "<",
+  ">": "<=",
   "<=": ">",
+  "<": ">=",
+  ">=": "<",
+  LIKE: "NOT LIKE",
   "NOT LIKE": "LIKE",
 };
 
@@ -452,7 +451,9 @@ export namespace Clause {
           ]),
         );
       }
-      const op = OPPOSITES[exp.operator] ?? exp.operator;
+      // Clauses are only built from =, >, < and LIKE
+      const negated = ["<>", "<=", ">=", "NOT LIKE"].includes(exp.operator);
+      const op = negated ? NEGATIONS[exp.operator] : exp.operator;
       let res: Clause | undefined;
       if (exp.right instanceof Expression.Literal) {
         if (["=", ">", "<"].includes(op)) {
@@ -476,7 +477,7 @@ export namespace Clause {
             res = new Like(fromExpression(exp.left), pat, esc.value);
         }
       }
-      if (res) return op === exp.operator ? res : new Not(res);
+      if (res) return negated ? new Not(res) : res;
     } else if (exp instanceof Expression.Conditional) {
       return new Conditional(
         fromExpression(exp.condition),
@@ -546,6 +547,11 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
       dcSet.push([(v << 2) ^ 3, (x << 2) ^ 2], [(v << 2) ^ 1, (x << 2) ^ 0]);
       whitelist.add(x);
     }
+
+    // The IS NULL variables of each atom, which the type rules below relate
+    for (const v of [...whitelist])
+      for (const n of this.getClause(v)!.getNullables())
+        whitelist.add(this.getVar(n));
 
     const allClauses = [...whitelist].map((v) => this.getClause(v));
     const comparisons = allClauses.filter(
@@ -743,8 +749,10 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
     for (const v of whitelist) {
       const clause = this.getClause(v);
       const nullables = [...clause!.getNullables()].map((c) => this.getVar(c));
-      // IsNull variables have no NULL state to rule out
+      // An IsNull variable only uses its TRUE bit, so needs neither rule
       if (!(clause instanceof Clause.IsNull)) {
+        // Never both TRUE and FALSE
+        dcSet.push([(v << 2) ^ 3, (v << 2) ^ 1]);
         dcSet.push([
           ...nullables.map((n) => (n << 2) ^ 2),
           (v << 2) ^ 0,
@@ -781,143 +789,65 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
     return dcSet.filter((m) => m.every((v) => whitelist.has(v >> 2)));
   }
 
-  canRaise(idx: number, set: Set<number>): boolean {
-    const clause = this.getClause(idx >> 2);
-    if (clause instanceof Clause.IsNull) {
-      for (const i of set) {
-        if (i === idx || i & 1) continue;
-        const c = this.getClause(i >> 2);
-        if (c!.isNullable(clause)) return false;
-      }
-      return true;
-    }
-    return !(idx & 1) || !set.has(idx ^ 3);
-  }
-
-  canLower(idx: number, set: Set<number>): boolean {
-    if (idx & 1) return true;
-    const clause = this.getClause(idx >> 2);
-    if (clause instanceof Clause.IsNull) return true;
-    return set.has(idx ^ 3);
-  }
-
   bias(a: number, b: number): number {
     // Bias towards 1 then true
     return (a & 1) - (b & 1) || (a & 2) - (b & 2);
   }
 
-  sanitizeMinterms(minterms: Minterm[]): Minterm[] {
-    const res = [] as number[][];
-
-    loop: for (const m of minterms) {
-      const merged: Map<number, number> = new Map();
-      for (const i of m)
-        merged.set(i >> 2, (merged.get(i >> 2) || 0) | (1 << (i & 3)));
-      const minterm: number[] = [];
-      const perms: number[][] = [];
-      for (const [k, v] of merged) {
-        if ((v & 0b0011) === 0b0011) continue loop;
-        if ((v & 0b1100) === 0b1100) continue loop;
-        const clause = this.clauses.get(k);
-        if (!clause) throw new Error("Invalid literal");
-        if (clause instanceof Clause.IsNull) {
-          if (v === 0b0100) minterm.push((k << 2) ^ 2);
-          else if (v === 0b1000) minterm.push((k << 2) ^ 3);
-          else throw new Error("Invalid literal");
-          continue;
-        }
-        if ((v & 0b1010) === 0b1010) continue loop;
-        const isNullVars = [...clause.getNullables()].map((c) =>
-          this.getVar(c),
-        );
-        const t = k << 2;
-        if (v === 0b0101) {
-          if (isNullVars.length === 1) minterm.push((isNullVars[0] << 2) ^ 3);
-          else perms.push(isNullVars.map((n) => (n << 2) ^ 3));
-        } else if (v === 0b0001) {
-          perms.push([...isNullVars.map((n) => (n << 2) ^ 3), t ^ 3]);
-        } else if (v === 0b0100) {
-          perms.push([...isNullVars.map((n) => (n << 2) ^ 3), t ^ 1]);
-        } else if (v & 0b1000) {
-          minterm.push(t ^ 3);
-        } else if (v & 0b0010) {
-          minterm.push(t ^ 1);
-        }
-      }
-      let ms = [minterm];
-      while (perms.length) {
-        const newMs: number[][] = [];
-        const perm = perms.pop()!;
-        for (const p of perm) newMs.push(...ms.map((mm) => [...mm, p]));
-        ms = newMs;
-      }
-      res.push(...ms);
-    }
-    return res;
-  }
-
-  toExpression(sop: number[][]): Expression {
+  // TRUE exactly on the cubes, or with notFalse, not FALSE exactly on them
+  toExpression(sop: number[][], notFalse = false): Expression {
     let res: Expression = new Expression.Literal(false);
-    for (const s of sop) {
+    cubes: for (const cube of sop) {
+      // A bit for each of a variable's literals: not FALSE, FALSE, not TRUE, TRUE
+      const literals = new Map<number, number>();
+      for (const i of cube)
+        literals.set(i >> 2, (literals.get(i >> 2) ?? 0) | (1 << (i & 3)));
       let conjs: Expression = new Expression.Literal(true);
-      for (const i of s) {
-        const clause = this.getClause(i >>> 2);
+      for (const [v, bits] of literals) {
+        const clause = this.getClause(v);
         if (!clause) throw new Error("Invalid literal");
-        if (clause instanceof Clause.IsNull) {
-          if (!(i & 2)) throw new Error("Invalid literal");
-        } else if (!(i & 1)) {
-          // Should never be reached if minimized correctly
-          const isNullVars = [...clause.getNullables()].map((c) =>
-            this.getVar(c),
-          );
-          conjs = Expression.and(
-            conjs,
-            this.toExpression([
-              [i ^ 3],
-              ...isNullVars.map((n) => [(n << 2) ^ 3]),
-            ]),
-          );
-          continue;
-        }
-
-        let expr = clause.expression();
-        if (!(i & 1) !== !(i & 2)) expr = new Expression.Unary("NOT", expr);
-        if (expr instanceof Expression.Unary && expr.operator === "NOT") {
-          const e = expr.operand;
-          if (e instanceof Expression.Unary) {
-            if (e.operator === "IS NULL")
-              expr = new Expression.Unary("IS NOT NULL", e.operand);
-            else if (e.operator === "IS NOT NULL")
-              expr = new Expression.Unary("IS NULL", e.operand);
-            else if (e.operator === "NOT") expr = e.operand;
-          } else if (e instanceof Expression.Binary) {
-            if (e.operator === "LIKE")
-              expr = new Expression.Like(
-                "NOT LIKE",
-                e.left,
-                e.right,
-                e instanceof Expression.Like ? e.escape : undefined,
-              );
-            else if (e.operator === "=")
-              expr = new Expression.Binary("<>", e.left, e.right);
-            else if (e.operator === "<>")
-              expr = new Expression.Binary("=", e.left, e.right);
-            else if (e.operator === ">")
-              expr = new Expression.Binary("<=", e.left, e.right);
-            else if (e.operator === ">=")
-              expr = new Expression.Binary("<", e.left, e.right);
-            else if (e.operator === "<")
-              expr = new Expression.Binary(">=", e.left, e.right);
-            else if (e.operator === "<=")
-              expr = new Expression.Binary(">", e.left, e.right);
-          }
-        }
-        conjs = Expression.and(conjs, expr);
+        // Empty: a bit and its negation, or both TRUE and FALSE
+        if ([0b0011, 0b1100, 0b1010].some((b) => (bits & b) === b))
+          continue cubes;
+        const exp = clause.expression();
+        const is = (op: string): Expression =>
+          reduce(new Expression.Unary(op, exp));
+        let lit: Expression;
+        if (clause instanceof Clause.IsNull)
+          lit = bits & 0b1000 ? exp : not(exp);
+        else if (bits & 0b1000) lit = notFalse ? is("IS TRUE") : exp;
+        else if (bits & 0b0010) lit = notFalse ? is("IS FALSE") : not(exp);
+        else if (bits === 0b0101) lit = is("IS NULL");
+        else if (bits === 0b0001) lit = notFalse ? exp : is("IS NOT FALSE");
+        else lit = notFalse ? not(exp) : is("IS NOT TRUE");
+        conjs = Expression.and(conjs, lit);
       }
       res = Expression.or(res, conjs);
     }
     return res;
   }
+}
+
+// NOT exp, taken into a comparison, LIKE or IS NULL
+function not(exp: Expression): Expression {
+  if (exp instanceof Expression.Unary) {
+    if (exp.operator === "IS NULL")
+      return new Expression.Unary("IS NOT NULL", exp.operand);
+    if (exp.operator === "IS NOT NULL")
+      return new Expression.Unary("IS NULL", exp.operand);
+    if (exp.operator === "NOT") return exp.operand;
+  } else if (exp instanceof Expression.Binary) {
+    const op = NEGATIONS[exp.operator];
+    if (exp instanceof Expression.Like)
+      return new Expression.Like(
+        op as Expression.Like["operator"],
+        exp.left,
+        exp.right,
+        exp.escape,
+      );
+    if (op) return new Expression.Binary(op, exp.left, exp.right);
+  }
+  return new Expression.Unary("NOT", exp);
 }
 
 // TRUE where the clause is, and NULL or FALSE elsewhere
@@ -934,38 +864,45 @@ function nullable(context: SynthContext, i: number): boolean {
 }
 
 // Where toExpression(sop) isn't FALSE
-function notFalse(context: SynthContext, sop: Minterm[]): Minterm[] {
+function whereNotFalse(context: SynthContext, sop: Minterm[]): Minterm[] {
   return sop.map((m) => m.map((i) => (nullable(context, i) ? i ^ 3 : i)));
 }
 
 // Whether m1 is in m2, where it's possible
 function covered(context: SynthContext, m1: Minterm[], m2: Minterm[]): boolean {
   return tautology([
-    ...context.sanitizeMinterms([...complement(m1), ...m2]),
+    ...complement(m1),
+    ...m2,
     ...context.getDcSet([...m1, ...m2]),
   ]);
 }
 
-// TRUE, FALSE and NULL where the clause is
+// TRUE, FALSE and NULL where the clause is, as trueExp OR (NULL AND nullExp)
 function synthesize(clause: Clause): Expression {
   const context = createSynthContext();
-  const t = clause.getMinterms(context, 0b100);
-  const n = clause.getMinterms(context, 0b001);
-  const es = context.minimize(t);
-  let e = context.toExpression(es);
-  let ef = notFalse(context, es);
-  // NULL where the clause is FALSE, so it's made never NULL
-  if (!covered(context, ef, [...t, ...n])) {
-    e = reduce(new Expression.Unary("IS TRUE", e));
-    ef = [];
+  const trueCubes = clause.getMinterms(context, 0b100);
+  const nullCubes = clause.getMinterms(context, 0b001);
+  const trueMin = context.minimize(trueCubes);
+  let trueExp = context.toExpression(trueMin);
+  // a > 1 in trueExp is NULL where a is, so trueExp can be NULL past trueMin
+  let trueExpNotFalse = whereNotFalse(context, trueMin);
+  // Where it's NULL the clause must be too, or it's made never NULL
+  if (!covered(context, trueExpNotFalse, [...trueCubes, ...nullCubes])) {
+    trueExp = reduce(new Expression.Unary("IS TRUE", trueExp));
+    trueExpNotFalse = [];
   }
-  // NULL AND g is NULL where g isn't FALSE, so g is FALSE where the clause is
-  const gs = context.minimize(n, context.sanitizeMinterms([...t, ...ef]));
-  if (!gs.length) return e;
-  let g = context.toExpression(gs);
-  if (!covered(context, notFalse(context, gs), [...t, ...n]))
-    g = reduce(new Expression.Unary("IS TRUE", g));
-  return Expression.or(e, Expression.and(new Expression.Literal(null), g));
+  // NULL AND nullExp is NULL where nullExp isn't FALSE, so it must be FALSE
+  // where the clause is, and needn't be anything where trueExp is NULL already
+  const nullMin = context.minimize(nullCubes, [
+    ...trueCubes,
+    ...trueExpNotFalse,
+  ]);
+  if (!nullMin.length) return trueExp;
+  const nullExp = context.toExpression(nullMin, true);
+  return Expression.or(
+    trueExp,
+    Expression.and(new Expression.Literal(null), nullExp),
+  );
 }
 
 // Classes aren't hoisted in JS but functions are. This function is used to
@@ -1070,9 +1007,9 @@ export function covers(expr1: Expression, expr2: Expression): boolean {
   const expr2Minterms = synt2.getMinterms(context, 0b100);
 
   return tautology([
-    ...context.sanitizeMinterms(complement(expr2Minterms)),
+    ...complement(expr2Minterms),
     ...context.getDcSet([...expr2Minterms, ...expr1Minterms]),
-    ...context.sanitizeMinterms(expr1Minterms),
+    ...expr1Minterms,
   ]);
 }
 
@@ -1103,14 +1040,8 @@ export function areEquivalent(expr1: Expression, expr2: Expression): boolean {
   const notExpr2 = complement(expr2Minterms);
 
   return (
-    tautology([
-      ...context.sanitizeMinterms([...notExpr2, ...expr1Minterms]),
-      ...dcSet,
-    ]) &&
-    tautology([
-      ...context.sanitizeMinterms([...notExpr1, ...expr2Minterms]),
-      ...dcSet,
-    ])
+    tautology([...notExpr2, ...expr1Minterms, ...dcSet]) &&
+    tautology([...notExpr1, ...expr2Minterms, ...dcSet])
   );
 }
 
