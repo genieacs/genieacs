@@ -814,9 +814,54 @@ function nullable(context: SynthContext, i: number): boolean {
   return !!(i & 1) && !(context.getClause(litVar(i)) instanceof Clause.IsNull);
 }
 
-// Where toExpression(sop) isn't FALSE
-function whereNotFalse(context: SynthContext, sop: Minterm[]): Minterm[] {
-  return sop.map((m) => m.map((i) => (nullable(context, i) ? i ^ 3 : i)));
+// Where printTrue(sop, wrapped) isn't FALSE
+function whereNotFalse(
+  context: SynthContext,
+  sop: Minterm[],
+  wrapped: Set<number>[] = [],
+): Minterm[] {
+  return sop.map((m, k) =>
+    m.map((i) => (nullable(context, i) && !wrapped[k]?.has(i) ? i ^ 3 : i)),
+  );
+}
+
+// The literals of a TRUE cube to print inside IS TRUE: those a cube of
+// notFalseMin containing it keeps as they are. The others it relaxes to allow
+// NULL, or leaves out, so bare they can't be NULL where the clause is FALSE.
+function wrappedLiterals(
+  context: SynthContext,
+  cube: Minterm,
+  notFalseMin: Minterm[],
+): Set<number> {
+  const nullables = cube.filter((i) => nullable(context, i));
+  const container = notFalseMin.find((m) =>
+    m.every((i) => cube.includes(i) || nullables.includes(i ^ 3)),
+  );
+  const kept = nullables.filter((i) => !container || container.includes(i));
+  // None bare: wrap all of it, so the cube joins the one shared IS TRUE
+  return new Set(kept.length < nullables.length ? kept : cube);
+}
+
+// Prints cube k of sop with the literals in wrapped[k] inside IS TRUE, as in
+// a AND (b > 1) IS TRUE; cubes with every literal wrapped share one IS TRUE
+function printTrue(
+  context: SynthContext,
+  sop: Minterm[],
+  wrapped: Set<number>[],
+): Expression {
+  const isTrue = (s: Minterm[]): Expression =>
+    reduce(new Expression.Unary("IS TRUE", context.toExpression(s)));
+  const whole = sop.filter((m, k) => m.every((i) => wrapped[k].has(i)));
+  let res = whole.length ? isTrue(whole) : new Expression.Literal(false);
+  for (const [k, cube] of sop.entries()) {
+    const bare = cube.filter((i) => !wrapped[k].has(i));
+    if (!bare.length) continue;
+    const inside = cube.filter((i) => wrapped[k].has(i));
+    let exp = context.toExpression([bare]);
+    if (inside.length) exp = Expression.and(exp, isTrue([inside]));
+    res = Expression.or(res, exp);
+  }
+  return res;
 }
 
 // Whether m1 is in m2, where it's possible
@@ -834,20 +879,29 @@ function synthesize(clause: Clause): Expression {
   const trueCubes = clause.getMinterms(context, 0b100);
   const nullCubes = clause.getMinterms(context, 0b001);
   const trueMin = context.minimize(trueCubes);
-  let trueExp = context.toExpression(trueMin);
+  let wrapped = trueMin.map(() => new Set<number>());
+  let nullCover = nullCubes;
   // a > 1 in trueExp is NULL where a is, so trueExp can be NULL past trueMin
-  let trueExpNotFalse = whereNotFalse(context, trueMin);
-  // Where it's NULL the clause must be too, or it's made never NULL
-  if (!covered(context, trueExpNotFalse, [...trueCubes, ...nullCubes])) {
-    trueExp = reduce(new Expression.Unary("IS TRUE", trueExp));
-    trueExpNotFalse = [];
+  const bareNotFalse = whereNotFalse(context, trueMin);
+  // Where it's NULL the clause must be too, or some literals go inside IS TRUE
+  if (!covered(context, bareNotFalse, [...trueCubes, ...nullCubes])) {
+    // Where the clause isn't FALSE. Never NULL (filters), it would only relax
+    // into impossible cases and split up the one IS TRUE, so it's skipped.
+    const notFalseMin = nullCubes.length
+      ? context.minimize([...trueMin, ...nullCubes])
+      : [];
+    wrapped = trueMin.map((cube) =>
+      wrappedLiterals(context, cube, notFalseMin),
+    );
+    // Its cubes cover nullCubes, plus TRUE ones that are don't-cares below,
+    // and there are fewer of them, so nullMin starts from it
+    nullCover = notFalseMin;
   }
+  const trueExp = printTrue(context, trueMin, wrapped);
+  const trueExpNotFalse = whereNotFalse(context, trueMin, wrapped);
   // NULL AND nullExp is NULL where nullExp isn't FALSE, so it must be FALSE
-  // where the clause is, and needn't be anything where trueExp is NULL already
-  const nullMin = context.minimize(nullCubes, [
-    ...trueCubes,
-    ...trueExpNotFalse,
-  ]);
+  // where the clause is, and needn't be anything where trueExp isn't FALSE
+  const nullMin = context.minimize(nullCover, trueExpNotFalse);
   if (!nullMin.length) return trueExp;
   const nullExp = context.toExpression(nullMin, true);
   return Expression.or(
