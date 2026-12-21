@@ -230,6 +230,17 @@ export function reduce(exp: Expression): Expression {
         return reduce(new Expression.Unary("NOT", exp.operand));
       if (hasType(exp.operand, "boolean")) return exp.operand;
     }
+    // NOT swaps TRUE and FALSE and keeps NULL
+    if (
+      op.startsWith("IS ") &&
+      exp.operand instanceof Expression.Unary &&
+      exp.operand.operator === "NOT"
+    ) {
+      const swapped = op.endsWith("TRUE")
+        ? op.replace("TRUE", "FALSE")
+        : op.replace("FALSE", "TRUE");
+      return reduce(new Expression.Unary(swapped, exp.operand.operand));
+    }
     if (exp.operator === "NOT") {
       if (exp.operand instanceof Expression.Literal) {
         if (exp.operand.value == null) return exp.operand;
@@ -238,6 +249,14 @@ export function reduce(exp: Expression): Expression {
         if (exp.operand.operator === "NOT") {
           const e = exp.operand.operand;
           return hasType(e, "boolean") ? e : new Expression.Cast(e, "BOOLEAN");
+        }
+        // An IS test is never NULL, so NOT just flips it
+        const test = exp.operand.operator;
+        if (test.startsWith("IS ")) {
+          const flipped = test.includes("NOT")
+            ? test.replace("NOT ", "")
+            : test.replace("IS ", "IS NOT ");
+          return new Expression.Unary(flipped, exp.operand.operand);
         }
       } else if (
         exp.operand instanceof Expression.Cast &&

@@ -172,6 +172,7 @@ void test("minimize", () => {
       "CASE WHEN (decimal > 1) IS TRUE THEN string = 'a' ELSE FALSE END",
       'string = "a" AND (decimal > 1) IS TRUE',
     ],
+    ["string IS FALSE", "string IS FALSE"],
   ];
   for (const [input, output] of valueCases)
     assert.strictEqual(minimize(Expression.parse(input)).toString(), output);
