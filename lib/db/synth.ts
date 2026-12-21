@@ -27,6 +27,13 @@ import {
 
 type Minterm = number[];
 
+// Literals of a MongoDB clause's variable: the clause matches, or it doesn't
+const trueLit = (v: number): number => (v << 1) ^ 1;
+const falseLit = (v: number): number => v << 1;
+const notLit = (lit: number): number => lit ^ 1;
+const isTrueLit = (lit: number): boolean => !!(lit & 1);
+const litVar = (lit: number): number => lit >> 1;
+
 type MongoType = "bool" | "number" | "string" | "date" | "objectId";
 
 // The field types a query can drop each cast for, as it changes nothing
@@ -353,7 +360,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         }
         const param = getParam(e, this.collection);
         const c = new MongoClauseCompare(param, "$eq", null, "");
-        minterms.push([(this.getVar(c) << 1) ^ 1]);
+        minterms.push([trueLit(this.getVar(c))]);
       }
       return minterms;
     }
@@ -385,12 +392,12 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         .filter(([t]) => types.includes(t))
         .map(([t, v]) => {
           const c = new MongoClauseCompare(param, "$eq", v, t);
-          return (this.getVar(c) << 1) ^ 1;
+          return trueLit(this.getVar(c));
         });
       if (!truthy) return isFalse.map((l) => [l]);
       // Neither FALSE nor NULL
       const [isNull] = this.getMinterms(clause, 0b001);
-      return isNull.map((l) => [l ^ 1, ...isFalse.map((f) => f ^ 1)]);
+      return isNull.map((l) => [notLit(l), ...isFalse.map(notLit)]);
     }
 
     if ([">", "<", "="].includes(exp.operator)) {
@@ -436,9 +443,9 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
             });
           }
           // TRUE is a literal for each type, and $ne also matches NULL
-          const ne = this.getMinterms(clause, 0b100).map(([l]) => l ^ 1);
+          const ne = this.getMinterms(clause, 0b100).map(([l]) => notLit(l));
           const c = new MongoClauseCompare(param, "$eq", null, "");
-          return [[...ne, this.getVar(c) << 1]];
+          return [[...ne, falseLit(this.getVar(c))]];
         }
 
         if (side) return [];
@@ -494,7 +501,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         if (possibleTypes.has(type))
           clauses.push(new MongoClauseType(param, type));
 
-      return clauses.map((c) => [(this.getVar(c) << 1) ^ 1]);
+      return clauses.map((c) => [trueLit(this.getVar(c))]);
     } else if (exp.operator === "LIKE") {
       if (
         !(
@@ -549,10 +556,10 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
     // without the escape characters.
     const text = pattern.join("");
     if (folded && casefold(text) !== text)
-      return truthy ? [] : [[(this.getVar(typeClause) << 1) ^ 1]];
+      return truthy ? [] : [[trueLit(this.getVar(typeClause))]];
     const c = new MongoClauseLike(param, pattern, folded);
-    if (truthy) return [[(this.getVar(c) << 1) ^ 1]];
-    return [[this.getVar(c) << 1, (this.getVar(typeClause) << 1) ^ 1]];
+    if (truthy) return [[trueLit(this.getVar(c))]];
+    return [[falseLit(this.getVar(c)), trueLit(this.getVar(typeClause))]];
   }
 
   // Where exp has a value of res, if a tag is all it reads: a tag is TRUE where
@@ -580,8 +587,8 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       new MongoClauseArray("_tags", decodeTag(tag.slice(5))),
     );
     if (inTags && notInTags) return [[]];
-    if (inTags) return [[(c << 1) ^ 1]];
-    if (notInTags) return [[c << 1]];
+    if (inTags) return [[trueLit(c)]];
+    if (notInTags) return [[falseLit(c)]];
     return [];
   }
 
@@ -589,13 +596,13 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
   notType(param: string, types: MongoType[], type: string): number[] {
     return TYPE_FIELDS[TYPE_ORDER.indexOf(type)]
       .filter((t) => types.includes(t))
-      .map((t) => this.getVar(new MongoClauseType(param, t)) << 1);
+      .map((t) => falseLit(this.getVar(new MongoClauseType(param, t))));
   }
 
   getDcSet(minterms: Minterm[]): number[][] {
     const dcSet: number[][] = [];
 
-    const vars = new Set(minterms.flat().map((l) => l >> 1));
+    const vars = new Set(minterms.flat().map(litVar));
     const clauses = Array.from(vars).map((v) => this.getClause(v)!);
 
     for (const [parameter, clauses2] of groupBy(clauses, (c) => c.parameter)) {
@@ -630,28 +637,27 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
           );
 
           if (type === "bool") {
-            if (v === false) dcSet.push([(lt << 1) ^ 1]);
-            else if (v === true) dcSet.push([(gt << 1) ^ 1]);
+            if (v === false) dcSet.push([trueLit(lt)]);
+            else if (v === true) dcSet.push([trueLit(gt)]);
           } else if (type === "string") {
-            if (v === "") dcSet.push([(lt << 1) ^ 1]);
+            if (v === "") dcSet.push([trueLit(lt)]);
           } else if (type === "objectId") {
-            if (v < "000000000000000000000000") dcSet.push([(lte << 1) ^ 1]);
+            if (v < "000000000000000000000000") dcSet.push([trueLit(lte)]);
             else if (v === "000000000000000000000000")
-              dcSet.push([(lt << 1) ^ 1]);
-            else if (v > "ffffffffffffffffffffffff")
-              dcSet.push([(gte << 1) ^ 1]);
+              dcSet.push([trueLit(lt)]);
+            else if (v > "ffffffffffffffffffffffff") dcSet.push([trueLit(gte)]);
             else if (v === "ffffffffffffffffffffffff")
-              dcSet.push([(gt << 1) ^ 1]);
+              dcSet.push([trueLit(gt)]);
           }
-          dcSet.push([(lt << 1) ^ 1, (gte << 1) ^ 1]);
-          dcSet.push([(gt << 1) ^ 1, (gte << 1) ^ 0]);
-          dcSet.push([(eq << 1) ^ 0, (lt << 1) ^ 0, (lte << 1) ^ 1]);
-          dcSet.push([(eq << 1) ^ 1, (gte << 1) ^ 0]);
-          dcSet.push([(eq << 1) ^ 1, (gt << 1) ^ 1]);
+          dcSet.push([trueLit(lt), trueLit(gte)]);
+          dcSet.push([trueLit(gt), falseLit(gte)]);
+          dcSet.push([falseLit(eq), falseLit(lt), trueLit(lte)]);
+          dcSet.push([trueLit(eq), falseLit(gte)]);
+          dcSet.push([trueLit(eq), trueLit(gt)]);
 
           if (i === 0) {
-            dcSet.push([(isType << 1) ^ 0, (gte << 1) ^ 1]);
-            dcSet.push([(isType << 1) ^ 0, (lt << 1) ^ 1]);
+            dcSet.push([falseLit(isType), trueLit(gte)]);
+            dcSet.push([falseLit(isType), trueLit(lt)]);
           } else {
             const gt2 = this.getVar(
               new MongoClauseCompare(
@@ -669,12 +675,12 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
                 type,
               ),
             );
-            dcSet.push([(gt2 << 1) ^ 0, (gte << 1) ^ 1]);
-            dcSet.push([(gt2 << 1) ^ 0, (lte2 << 1) ^ 0, (lt << 1) ^ 1]);
+            dcSet.push([falseLit(gt2), trueLit(gte)]);
+            dcSet.push([falseLit(gt2), falseLit(lte2), trueLit(lt)]);
           }
 
           if (i === valuesSorted.length - 1)
-            dcSet.push([(isType << 1) ^ 1, (gt << 1) ^ 0, (lte << 1) ^ 0]);
+            dcSet.push([trueLit(isType), falseLit(gt), falseLit(lte)]);
         }
       }
 
@@ -691,22 +697,22 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         for (let i1 = 0; i1 < likes.length; ++i1) {
           const l1 = likes[i1];
           const like = this.getVar(l1);
-          dcSet.push([(like << 1) ^ 1, (isType << 1) ^ 0]);
+          dcSet.push([trueLit(like), falseLit(isType)]);
           const prefix = likePrefix(l1.pattern);
           for (const v of strings) {
             const compareVar = (op: CompareOp): number =>
               this.getVar(new MongoClauseCompare(parameter, op, v, "string"));
             const implies = (op: CompareOp): number[] => [
-              (like << 1) ^ 1,
-              (compareVar(op) << 1) ^ 0,
+              trueLit(like),
+              falseLit(compareVar(op)),
             ];
             const excludes = (op: CompareOp): number[] => [
-              (like << 1) ^ 1,
-              (compareVar(op) << 1) ^ 1,
+              trueLit(like),
+              trueLit(compareVar(op)),
             ];
             // = 'fx' implies LIKE 'f%', and = 'x' rules it out
             if (likeMatches(l1.pattern, l1.folded ? casefold(v) : v))
-              dcSet.push([(compareVar("$eq") << 1) ^ 1, (like << 1) ^ 0]);
+              dcSet.push([trueLit(compareVar("$eq")), falseLit(like)]);
             else dcSet.push(excludes("$eq"));
             // Folding case changes the order
             if (l1.folded) continue;
@@ -726,20 +732,11 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
             const p1 = l1.pattern;
             const p2 = l2.pattern;
             if (likeDisjoint(p1, p2)) {
-              dcSet.push([
-                (this.getVar(l1) << 1) ^ 1,
-                (this.getVar(l2) << 1) ^ 1,
-              ]);
+              dcSet.push([trueLit(this.getVar(l1)), trueLit(this.getVar(l2))]);
             } else if (likeImplies(p1, p2)) {
-              dcSet.push([
-                (this.getVar(l1) << 1) ^ 0,
-                (this.getVar(l2) << 1) ^ 1,
-              ]);
+              dcSet.push([falseLit(this.getVar(l1)), trueLit(this.getVar(l2))]);
             } else if (likeImplies(p2, p1)) {
-              dcSet.push([
-                (this.getVar(l1) << 1) ^ 1,
-                (this.getVar(l2) << 1) ^ 0,
-              ]);
+              dcSet.push([trueLit(this.getVar(l1)), falseLit(this.getVar(l2))]);
             }
           }
         }
@@ -753,17 +750,17 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         this.getVar(new MongoClauseType(parameter, t)),
       );
 
-      dcSet.push([(isNull << 1) ^ 0, ...types.map((t) => (t << 1) ^ 0)]);
+      dcSet.push([falseLit(isNull), ...types.map(falseLit)]);
       for (let i = 0; i < types.length; ++i) {
         const t1 = types[i];
-        dcSet.push([(t1 << 1) ^ 1, (isNull << 1) ^ 1]);
+        dcSet.push([trueLit(t1), trueLit(isNull)]);
         for (let j = i + 1; j < types.length; ++j) {
           const t2 = types[j];
-          dcSet.push([(t1 << 1) ^ 1, (t2 << 1) ^ 1]);
+          dcSet.push([trueLit(t1), trueLit(t2)]);
         }
       }
 
-      if (parameter === "_id") dcSet.push([(isNull << 1) ^ 1]);
+      if (parameter === "_id") dcSet.push([trueLit(isNull)]);
     }
     return dcSet;
   }
@@ -771,20 +768,20 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
   // Drop a $type before a comparison, which says more
   bias(a: number, b: number): number {
     const t = (l: number): number =>
-      +(this.getClause(l >> 1) instanceof MongoClauseType);
+      +(this.getClause(litVar(l)) instanceof MongoClauseType);
     return t(b) - t(a) || super.bias(a, b);
   }
 
   // Beside a negated clause, keep a positive one on the field for an index
   canRaise(i: number, s: Set<number>): boolean {
-    if (!(i & 1)) return true;
-    const c = this.getClause(i >> 1)!;
+    if (!isTrueLit(i)) return true;
+    const c = this.getClause(litVar(i))!;
     let negated = false;
     let positive = false;
     for (const j of s) {
-      const c2 = this.getClause(j >> 1)!;
+      const c2 = this.getClause(litVar(j))!;
       if (j === i || c2.parameter !== c.parameter) continue;
-      if (j & 1) positive = true;
+      if (isTrueLit(j)) positive = true;
       else negated = true;
     }
     return positive || !negated;
@@ -799,9 +796,8 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
       const query: Record<string, any> = {};
       loop: for (const clause of minterm) {
         if (!minterm.length) return {};
-        const negate = !!(clause & 1);
-        const c = this.getClause(clause >> 1);
-        const q = c!.toQuery(negate);
+        const c = this.getClause(litVar(clause));
+        const q = c!.toQuery(isTrueLit(clause));
         if (Object.keys(q).length !== 1)
           throw new Error("Invalid query expression");
         const [param, value] = Object.entries(q)[0];
