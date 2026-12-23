@@ -6,7 +6,7 @@ import {
   TYPE_ORDER,
   asType,
   changeCase,
-  compare as compareValues,
+  compare,
   compareStrings,
   hasType,
   reduce,
@@ -385,7 +385,7 @@ export namespace Clause {
     constant: Expression.Literal,
   ): Clause {
     const [ifTrue, ifFalse] = [true, false].map((v) => {
-      const order = compareValues(new Expression.Literal(v), constant);
+      const order = compare(new Expression.Literal(v), constant);
       return { "<": order < 0, "=": order === 0, ">": order > 0 }[op];
     });
     if (ifTrue !== ifFalse) return ifTrue ? condition : new Not(condition);
@@ -644,8 +644,8 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
       // Each value once, as a fraction can equal a float
       const valuesSorted = clauses
         .map((c) => c.rhs)
-        .sort(compareValues)
-        .filter((v, i, a) => !i || compareValues(a[i - 1], v));
+        .sort(compare)
+        .filter((v, i, a) => !i || compare(a[i - 1], v));
 
       for (const [i, v] of valuesSorted.entries()) {
         const eq = this.getVar(new Clause.Compare(lhs, "=", v));

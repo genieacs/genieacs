@@ -21,6 +21,7 @@ import {
   TYPE_ORDER,
   asType,
   compare,
+  compareValues,
   compareStrings,
   typedOperands,
 } from "../common/expression/evaluate.ts";
@@ -642,9 +643,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
           continue;
         }
         const values = new Set(clauses3.map((c) => c.value));
-        const valuesSorted = Array.from(values).sort((a, b) =>
-          compare(new Expression.Literal(a), new Expression.Literal(b)),
-        );
+        const valuesSorted = Array.from(values).sort(compareValues);
         for (const [i, v] of valuesSorted.entries()) {
           const eq = this.getVar(
             new MongoClauseCompare(parameter, "$eq", v, type),

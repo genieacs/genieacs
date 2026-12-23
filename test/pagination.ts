@@ -6,7 +6,7 @@ import {
   toBookmark,
 } from "../lib/common/expression/pagination.ts";
 import Expression, { Value } from "../lib/common/expression.ts";
-import { compare } from "../lib/common/expression/evaluate.ts";
+import { compareValues } from "../lib/common/expression/evaluate.ts";
 import { covers, minimize, subtract } from "../lib/common/expression/synth.ts";
 
 const VALUES = [null, -1, false, "a"];
@@ -35,12 +35,7 @@ function query(filter: Expression, sort: Record<string, number>): Row[] {
   });
   return rows.sort((a, b) => {
     for (const [k, d] of Object.entries(sort)) {
-      const [x, y] = [a[k], b[k]];
-      // NULL sorts first
-      const c =
-        x == null || y == null
-          ? +(x != null) - +(y != null)
-          : compare(new Expression.Literal(x), new Expression.Literal(y));
+      const c = compareValues(a[k], b[k]);
       if (c) return c * d;
     }
     return 0;

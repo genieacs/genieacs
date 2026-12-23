@@ -22,14 +22,18 @@ export function compareStrings(a: string, b: string): number {
   return Math.sign(a.length - b.length);
 }
 
-export function compare(l: Expression.Literal, r: Expression.Literal): number {
-  const a = l.value!;
-  const b = r.value!;
+// NULL sorts first, as its type isn't in TYPE_ORDER
+export function compareValues(a: Value, b: Value): number {
   if (typeof a !== typeof b)
     return TYPE_ORDER.indexOf(typeof a) - TYPE_ORDER.indexOf(typeof b);
+  if (typeof a === "string") return compareStrings(a, b as string);
+  return a! > b! ? 1 : a! < b! ? -1 : 0;
+}
+
+export function compare(l: Expression.Literal, r: Expression.Literal): number {
   // Rounding keeps the order, so only a fraction equal as a float can differ
   if (
-    a === b &&
+    l.value === r.value &&
     (l instanceof Expression.Fraction || r instanceof Expression.Fraction)
   ) {
     const x = Expression.Fraction.from(l);
@@ -37,8 +41,7 @@ export function compare(l: Expression.Literal, r: Expression.Literal): number {
     const [p, q] = [x.numerator * y.denominator, y.numerator * x.denominator];
     return p > q ? 1 : p < q ? -1 : 0;
   }
-  if (typeof a === "string") return compareStrings(a, b as string);
-  return a > b ? 1 : a < b ? -1 : 0;
+  return compareValues(l.value, r.value);
 }
 
 // A gcd takes quadratic time when both numbers are this large
