@@ -119,6 +119,19 @@ void test("toMongoQuery", async () => {
     ["Param1 = TRUE", { "Param1._value": { $eq: true } }],
     ["(Param1 = TRUE) <> FALSE", { "Param1._value": { $eq: true } }],
     ["Param1 > FALSE", { "Param1._value": { $eq: true } }],
+    [
+      "AS_BOOLEAN(Param1) = AS_BOOLEAN(Param2)",
+      {
+        $or: [
+          { "Param1._value": { $eq: true }, "Param2._value": { $eq: true } },
+          { "Param1._value": { $eq: false }, "Param2._value": { $eq: false } },
+        ],
+      },
+    ],
+    [
+      "AS_BOOLEAN(Param1) > AS_BOOLEAN(Param2)",
+      { "Param1._value": { $eq: true }, "Param2._value": { $eq: false } },
+    ],
     ["Param1 >= FALSE", { "Param1._value": { $type: "bool" } }],
     [
       "Param1 < TRUE",

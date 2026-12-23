@@ -337,6 +337,10 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
   getMinterms(clause: Clause, res: number): number[][] {
     res = res & 0b111;
     const exp = clause.expression();
+    if (clause instanceof Clause.Exp) {
+      const expanded = Clause.expandComparison(exp);
+      if (expanded) return expanded.getMinterms(this, res);
+    }
     const tagged = this.getTagMinterms(exp, res);
     if (tagged) return tagged;
     if (res & (res - 1)) return complement(this.getMinterms(clause, ~res));
