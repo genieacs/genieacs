@@ -8,6 +8,7 @@ import {
   changeCase,
   compare as compareValues,
   compareStrings,
+  hasType,
   reduce,
   typedOperands,
 } from "./evaluate.ts";
@@ -263,14 +264,7 @@ export namespace Clause {
       return this.exp;
     }
     isBoolean(): boolean {
-      if (this.exp instanceof Expression.Literal) {
-        return (
-          this.exp.value === true ||
-          this.exp.value === false ||
-          this.exp.value == null
-        );
-      }
-      return false;
+      return hasType(this.exp, "boolean");
     }
   }
 
@@ -383,6 +377,47 @@ export namespace Clause {
     }
   }
 
+  // A condition is TRUE, FALSE or NULL, so comparing it with a constant gives
+  // the condition, its negation, or the same for TRUE and FALSE
+  function compareCondition(
+    condition: Clause,
+    op: Compare["op"],
+    constant: Expression.Literal,
+  ): Clause {
+    const [ifTrue, ifFalse] = [true, false].map((v) => {
+      const order = compareValues(new Expression.Literal(v), constant);
+      return { "<": order < 0, "=": order === 0, ">": order > 0 }[op];
+    });
+    if (ifTrue !== ifFalse) return ifTrue ? condition : new Not(condition);
+    // FALSE, or NULL where the condition is
+    const never = new And([condition, new Not(condition)]);
+    return ifTrue ? new Not(never) : never;
+  }
+
+  // A comparison of two conditions as AND, OR and NOT
+  export function expandComparison(exp: Expression): Clause | null {
+    if (!(exp instanceof Expression.Binary)) return null;
+    if (!["=", ">", "<"].includes(exp.operator)) return null;
+    if (!hasType(exp.left, "boolean") || !hasType(exp.right, "boolean"))
+      return null;
+    const left = fromExpression(exp.left);
+    const right = fromExpression(exp.right);
+    const or = (...clauses: Clause[]): Clause =>
+      new Not(new And(clauses.map((c) => new Not(c))));
+    if (exp.operator === "=")
+      return or(
+        new And([left, right]),
+        new And([new Not(left), new Not(right)]),
+      );
+    const [high, low] = exp.operator === ">" ? [left, right] : [right, left];
+    // NULL where either is, though FALSE AND NULL is FALSE
+    return or(
+      new And([high, new Not(low)]),
+      new And([left, new Not(left)]),
+      new And([right, new Not(right)]),
+    );
+  }
+
   export function fromExpression(exp: Expression): Clause {
     if (exp instanceof Expression.Unary) {
       if (exp.operator === "NOT") return new Not(fromExpression(exp.operand));
@@ -418,11 +453,10 @@ export namespace Clause {
           if (
             ["boolean", "number", "string"].includes(typeof exp.right.value)
           ) {
-            res = new Compare(
-              fromExpression(exp.left),
-              op as ">" | "<" | "=",
-              exp.right,
-            );
+            const left = fromExpression(exp.left);
+            res = left.isBoolean()
+              ? compareCondition(left, op as Compare["op"], exp.right)
+              : new Compare(left, op as Compare["op"], exp.right);
           }
         } else if (op === "LIKE" && typeof exp.right.value === "string") {
           const pat = exp.right.value;
@@ -435,7 +469,8 @@ export namespace Clause {
             res = new Like(fromExpression(exp.left), pat, esc.value);
         }
       }
-      if (res) return negated ? new Not(res) : res;
+      res ??= new Exp(negated ? not(exp) : exp);
+      return negated ? new Not(res) : res;
     } else if (exp instanceof Expression.Conditional) {
       return new Conditional(
         fromExpression(exp.condition),
@@ -493,6 +528,20 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
 
     const whitelist = new Set(minterms.flat().map(litVar));
 
+    // A comparison of two conditions is TRUE or FALSE as its expansion is
+    for (const v of whitelist) {
+      const c = this.getClause(v);
+      const expanded =
+        c instanceof Clause.Exp && Clause.expandComparison(c.exp);
+      if (!expanded) continue;
+      const rules = [
+        ...expanded.getMinterms(this, 0b011).map((m) => [trueLit(v), ...m]),
+        ...expanded.getMinterms(this, 0b101).map((m) => [falseLit(v), ...m]),
+      ];
+      dcSet.push(...rules);
+      for (const i of rules.flat()) whitelist.add(litVar(i));
+    }
+
     // AS_NUMBER(x) and the like are TRUE or FALSE as x is where not NULL
     for (const v of [...whitelist]) {
       const c = this.getClause(v);
@@ -504,6 +553,31 @@ export class SynthContext extends SynthContextBase<Clause, Clause> {
       );
       dcSet.push([trueLit(v), notTrueLit(x)], [falseLit(v), notFalseLit(x)]);
       whitelist.add(x);
+    }
+
+    // AS_NUMBER(x) and the like as a condition is TRUE or FALSE as x is where
+    // not NULL, and FALSE where x is the type's one false value
+    for (const v of whitelist) {
+      const c = this.getClause(v);
+      const type = c instanceof Clause.Exp && asType(c.exp);
+      if (!type) continue;
+      const x = new Clause.Exp((c.exp as Expression.FunctionCall).args[0]);
+      const equals = (value: boolean | number | string): number =>
+        this.getVar(new Clause.Compare(x, "=", new Expression.Literal(value)));
+      const isX = this.getVar(x);
+      const isFalse = equals({ boolean: false, number: 0, string: "" }[type]!);
+      dcSet.push(
+        [trueLit(v), notTrueLit(isX)],
+        [falseLit(v), notFalseLit(isX)],
+        [trueLit(v), notFalseLit(isFalse)],
+        [falseLit(v), notTrueLit(isFalse)],
+      );
+      if (type !== "boolean") continue;
+      const isTrue = equals(true);
+      dcSet.push(
+        [trueLit(v), notTrueLit(isTrue)],
+        [falseLit(v), notFalseLit(isTrue)],
+      );
     }
 
     // The IS NULL variables of each atom, which the type rules below relate
@@ -877,24 +951,24 @@ function covered(context: SynthContext, m1: Minterm[], m2: Minterm[]): boolean {
 function synthesize(clause: Clause): Expression {
   const context = new SynthContext();
   const trueCubes = clause.getMinterms(context, 0b100);
-  const nullCubes = clause.getMinterms(context, 0b001);
+  // TRUE or NULL. NULL alone can take exponential time to work out.
+  const notFalseCubes = clause.getMinterms(context, 0b101);
   const trueMin = context.minimize(trueCubes);
   let wrapped = trueMin.map(() => new Set<number>());
-  let nullCover = nullCubes;
+  let nullCover = notFalseCubes;
   // a > 1 in trueExp is NULL where a is, so trueExp can be NULL past trueMin
   const bareNotFalse = whereNotFalse(context, trueMin);
   // Where it's NULL the clause must be too, or some literals go inside IS TRUE
-  if (!covered(context, bareNotFalse, [...trueCubes, ...nullCubes])) {
+  if (!covered(context, bareNotFalse, notFalseCubes)) {
     // Where the clause isn't FALSE. Never NULL (filters), it would only relax
     // into impossible cases and split up the one IS TRUE, so it's skipped.
-    const notFalseMin = nullCubes.length
-      ? context.minimize([...trueMin, ...nullCubes])
-      : [];
+    const notFalseMin = covered(context, notFalseCubes, trueCubes)
+      ? []
+      : context.minimize(notFalseCubes);
     wrapped = trueMin.map((cube) =>
       wrappedLiterals(context, cube, notFalseMin),
     );
-    // Its cubes cover nullCubes, plus TRUE ones that are don't-cares below,
-    // and there are fewer of them, so nullMin starts from it
+    // The same cubes in fewer terms, so nullMin starts from it
     nullCover = notFalseMin;
   }
   const trueExp = printTrue(context, trueMin, wrapped);

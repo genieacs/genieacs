@@ -126,6 +126,31 @@ void test("minimize", () => {
       "decimal",
     ],
     ["string IS NULL AND UPPER(string) IS NOT NULL", "FALSE"],
+    ["(decimal IS NULL AND decimal IS NOT NULL) = FALSE", "TRUE"],
+    ["(decimal > 0) = FALSE", "decimal <= 0"],
+    ["(decimal > 0) < 5", "decimal IS NULL AND NULL"],
+    ["(decimal < string) = FALSE", "decimal >= string"],
+    [
+      "decimal < string OR decimal >= string OR decimal IS NULL OR string IS NULL",
+      "TRUE",
+    ],
+    [
+      "(decimal > 0) = (string > 'a') OR decimal > 0 AND string > 'a'",
+      'decimal > 0 = (string > "a")',
+    ],
+    [
+      "((decimal > 0) = (string > 'a') AND decimal > 0 AND string <= 'a') IS TRUE",
+      "FALSE",
+    ],
+    ["((decimal > 0) > (string > 'a') AND string > 'a') IS TRUE", "FALSE"],
+    ["AS_BOOLEAN(decimal) = TRUE AND decimal = TRUE", "decimal = TRUE"],
+    ["NOT AS_BOOLEAN(decimal) AND decimal = FALSE", "decimal = FALSE"],
+    ["NOT AS_STRING(string) AND string = ''", 'string = ""'],
+    ["(AS_NUMBER(decimal) AND decimal = 0) IS TRUE", "FALSE"],
+    [
+      "(AS_BOOLEAN(decimal) AND decimal) IS TRUE",
+      "AS_BOOLEAN(decimal) IS TRUE",
+    ],
     ["(decimal LIKE '1%') IS NULL OR decimal IS NOT NULL", "TRUE"],
     [
       "(UPPER(string) LIKE 'A%') IS NULL OR string IS NULL",

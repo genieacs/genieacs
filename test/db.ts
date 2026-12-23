@@ -117,6 +117,7 @@ void test("toMongoQuery", async () => {
       },
     ],
     ["Param1 = TRUE", { "Param1._value": { $eq: true } }],
+    ["(Param1 = TRUE) <> FALSE", { "Param1._value": { $eq: true } }],
     [
       "Param1 < TRUE",
       {
