@@ -118,6 +118,8 @@ void test("toMongoQuery", async () => {
     ],
     ["Param1 = TRUE", { "Param1._value": { $eq: true } }],
     ["(Param1 = TRUE) <> FALSE", { "Param1._value": { $eq: true } }],
+    ["Param1 > FALSE", { "Param1._value": { $eq: true } }],
+    ["Param1 >= FALSE", { "Param1._value": { $type: "bool" } }],
     [
       "Param1 < TRUE",
       {
@@ -125,7 +127,7 @@ void test("toMongoQuery", async () => {
           { "Param1._value": { $type: "string" } },
           { "Param1._value": { $type: "date" } },
           { "Param1._value": { $type: "number" } },
-          { "Param1._value": { $lt: true } },
+          { "Param1._value": { $eq: false } },
         ],
       },
     ],
@@ -336,7 +338,7 @@ void test("toMongoQuery", async () => {
         ],
       },
     ],
-    ["AS_BOOLEAN(Param1)", { "Param1._value": { $gt: false } }],
+    ["AS_BOOLEAN(Param1)", { "Param1._value": { $eq: true } }],
     ["NOT CASEFOLD(LOWER(Param1))", { "Param1._value": { $eq: "" } }],
     [
       "CAST(Param1 AS BOOLEAN) OR NOT Param1",

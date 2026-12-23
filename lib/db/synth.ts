@@ -486,7 +486,19 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
             clauses.push(new MongoClauseCompare(param, op, oid, "objectId"));
         }
       } else if (typeof rhs === "boolean" && possibleTypes.has("bool")) {
-        clauses.push(new MongoClauseCompare(param, op, rhs, "bool"));
+        // The booleans that match, rather than a range of two values
+        for (const v of [false, true]) {
+          const order = +v - +rhs;
+          const matches = {
+            $eq: order === 0,
+            $gt: order > 0,
+            $gte: order >= 0,
+            $lt: order < 0,
+            $lte: order <= 0,
+          }[op];
+          if (matches)
+            clauses.push(new MongoClauseCompare(param, "$eq", v, "bool"));
+        }
       }
 
       // Every value of the types ordered after or before rhs's
@@ -615,6 +627,16 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         (c) => c.type as MongoType,
       )) {
         const isType = this.getVar(new MongoClauseType(parameter, type));
+        if (type === "bool") {
+          const [isFalse, isTrue] = [false, true].map((v) =>
+            this.getVar(new MongoClauseCompare(parameter, "$eq", v, type)),
+          );
+          dcSet.push([trueLit(isFalse), trueLit(isTrue)]);
+          dcSet.push([trueLit(isFalse), falseLit(isType)]);
+          dcSet.push([trueLit(isTrue), falseLit(isType)]);
+          dcSet.push([falseLit(isFalse), falseLit(isTrue), trueLit(isType)]);
+          continue;
+        }
         const values = new Set(clauses3.map((c) => c.value));
         const valuesSorted = Array.from(values).sort((a, b) =>
           compare(new Expression.Literal(a), new Expression.Literal(b)),
@@ -636,10 +658,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
             new MongoClauseCompare(parameter, "$lte", v, type),
           );
 
-          if (type === "bool") {
-            if (v === false) dcSet.push([trueLit(lt)]);
-            else if (v === true) dcSet.push([trueLit(gt)]);
-          } else if (type === "string") {
+          if (type === "string") {
             if (v === "") dcSet.push([trueLit(lt)]);
           } else if (type === "objectId") {
             if (v < "000000000000000000000000") dcSet.push([trueLit(lte)]);
