@@ -1,5 +1,6 @@
 import { complement } from "espresso-iisojs";
-import Expression from "../expression.ts";
+import Expression, { Value } from "../expression.ts";
+import { compareValues } from "./evaluate.ts";
 import normalize from "./normalize.ts";
 import {
   Clause,
@@ -26,6 +27,25 @@ export function toBookmark(
     else bookmark[param] = row[param].value?.[0];
   }
   return bookmark;
+}
+
+// Orders rows as bookmarkToExpression() does
+export function compareFunction(
+  sort: Record<string, number>,
+): (a: unknown, b: unknown) => number {
+  const getValue = (row: unknown, param: string): Value => {
+    const v = (row as Record<string, unknown>)[param];
+    if (v == null || typeof v !== "object") return (v ?? null) as Value;
+    return (v as { value?: Value[] }).value?.[0] ?? null;
+  };
+
+  return (a, b) => {
+    for (const [param, asc] of Object.entries(sort)) {
+      const c = compareValues(getValue(a, param), getValue(b, param));
+      if (c) return Math.sign(c) * asc;
+    }
+    return 0;
+  };
 }
 
 export function bookmarkToExpression(

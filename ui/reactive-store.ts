@@ -23,6 +23,7 @@ import { SkewedDate } from "./skewed-date.ts";
 import { subtract, covers } from "../lib/common/expression/synth.ts";
 import {
   bookmarkToExpression,
+  compareFunction,
   paginate,
   toBookmark,
 } from "../lib/common/expression/pagination.ts";
@@ -191,52 +192,6 @@ export class QuerySignal<T> extends SignalBase<QueryState<T>> {
       this._onDispose = null;
     }
   }
-}
-
-function compareFunction(
-  sort: Record<string, number>,
-): (a: unknown, b: unknown) => number {
-  return (a, b) => {
-    for (const [param, asc] of Object.entries(sort)) {
-      let v1 = (a as Record<string, unknown>)[param];
-      let v2 = (b as Record<string, unknown>)[param];
-      if (v1 != null && typeof v1 === "object") {
-        const v1Obj = v1 as { value?: unknown[] };
-        if (v1Obj.value) v1 = v1Obj.value[0];
-        else v1 = null;
-      }
-      if (v2 != null && typeof v2 === "object") {
-        const v2Obj = v2 as { value?: unknown[] };
-        if (v2Obj.value) v2 = v2Obj.value[0];
-        else v2 = null;
-      }
-      // Nulls and missing params tie with each other and sort first,
-      // matching MongoDB's type bracket order. Checked explicitly because
-      // JS comparison operators coerce null to 0, which would misorder
-      // null against negative numbers.
-      if (v1 == null || v2 == null) {
-        if (v1 == null && v2 == null) continue;
-        return (v1 == null ? -1 : 1) * asc;
-      }
-      // Compare type brackets before magnitude (number < string < other),
-      // matching MongoDB's sort order. The magnitude comparison must never
-      // see mixed-type operands: JS coercion would misorder numeric-looking
-      // strings and booleans against numbers.
-      const w: Record<string, number> = {
-        number: 2,
-        string: 3,
-      };
-      const w1 = w[typeof v1] || 4;
-      const w2 = w[typeof v2] || 4;
-      if (w1 !== w2) return Math.max(-1, Math.min(1, w1 - w2)) * asc;
-      if ((v1 as number) > (v2 as number)) {
-        return asc;
-      } else if ((v1 as number) < (v2 as number)) {
-        return asc * -1;
-      }
-    }
-    return 0;
-  };
 }
 
 // Cast a cached object or probe response row to the shape toBookmark expects

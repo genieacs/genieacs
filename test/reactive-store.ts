@@ -23,13 +23,11 @@ import {
 import {
   toBookmark,
   bookmarkToExpression,
+  compareFunction,
 } from "../lib/common/expression/pagination.ts";
 
 // Test-only exports added by build/test.ts plugin at build time
 import * as reactiveStore from "../ui/reactive-store.ts";
-const compareFunction = (reactiveStore as Record<string, unknown>)[
-  "_testCompareFunction"
-] as (sort: Record<string, number>) => (a: unknown, b: unknown) => number;
 function getObjectId(resourceType: string, obj: unknown): string {
   const record = obj as Record<string, unknown>;
   const key = resourceType === "devices" ? "DeviceID.ID" : "_id";
@@ -183,13 +181,15 @@ void test("compareFunction handles mixed types with correct ordering", () => {
   const sort = { value: 1 };
   const compare = compareFunction(sort);
 
-  // Test that type weights work: null=1, number=2, string=3
-  const items = [{ value: "z" }, { value: 5 }, { value: null }];
+  const values = [true, "\u{1f600}", "\uffff", "5", false, 10, null, -1];
+  const items = values.map((value) => ({ value }));
   items.sort(compare);
 
-  assert.strictEqual(items[0].value, null);
-  assert.strictEqual(items[1].value, 5);
-  assert.strictEqual(items[2].value, "z");
+  // Strings sort by code point
+  assert.deepStrictEqual(
+    items.map((i) => i.value),
+    [null, -1, 10, "5", "\uffff", "\u{1f600}", false, true],
+  );
 });
 
 // =============================================================================
