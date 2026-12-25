@@ -176,8 +176,9 @@ export function createPage(attrs: Attrs): HTMLElement {
 
   function onSortChange(sortAttrs: number[]): void {
     const _sort: Record<string, number> = {};
-    for (const index of sortAttrs)
-      _sort[attributes[Math.abs(index) - 1].id] = Math.sign(index);
+    for (const [i, index] of sortAttrs.entries())
+      _sort[attributes[Math.abs(index) - 1].id] =
+        Math.sign(index) * (sortAttrs.length - i);
     const ops: Record<string, string> = { sort: JSON.stringify(_sort) };
     if (attrs.filter) ops["filter"] = attrs.filter.toString();
     void navigate("/virtualParameters", ops);

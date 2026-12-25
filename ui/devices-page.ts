@@ -274,9 +274,10 @@ export function createPage(attrs: Attrs): HTMLElement {
 
   function onSortChange(sortedAttrs: number[]): void {
     const _sort: Record<string, number> = {};
-    for (const index of sortedAttrs) {
+    for (const [i, index] of sortedAttrs.entries()) {
       const param = getSortable(attributes[Math.abs(index) - 1].parameter);
-      if (param) _sort[param.toString()] = Math.sign(index);
+      if (param)
+        _sort[param.toString()] = Math.sign(index) * (sortedAttrs.length - i);
     }
     const ops: Record<string, string> = { sort: JSON.stringify(_sort) };
     if (attrs.filter) ops["filter"] = attrs.filter.toString();

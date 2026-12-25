@@ -97,9 +97,10 @@ export function createIndexTable(attrs: IndexTableAttrs): HTMLElement {
   // Sorting
   const onSort = debounce((args: number[]) => {
     const sortArray = new Set(
-      Object.keys(sortAttributes)
-        .map((x) => (parseInt(x) + 1) * sortAttributes[parseInt(x)])
-        .filter((x) => x),
+      Object.entries(sortAttributes)
+        .filter(([, weight]) => weight)
+        .sort(([, w1], [, w2]) => Math.abs(w1) - Math.abs(w2))
+        .map(([i, weight]) => (parseInt(i) + 1) * Math.sign(weight)),
     );
     for (const i of args) {
       if (sortArray.delete(i + 1)) sortArray.add(-(i + 1));

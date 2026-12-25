@@ -1231,7 +1231,11 @@ function applyDefaultSort(
   resourceType: string,
   sort?: Record<string, number>,
 ): Record<string, number> {
-  const result = Object.assign({}, sort);
+  const result = Object.fromEntries(
+    Object.entries(sort ?? {})
+      .sort(([, w1], [, w2]) => Math.abs(w2) - Math.abs(w1))
+      .map(([param, weight]) => [param, Math.sign(weight)]),
+  );
   if (resourceType === "devices") {
     result["DeviceID.ID"] = result["DeviceID.ID"] || 1;
   } else {
