@@ -20,6 +20,9 @@ import * as smartQuery from "./smart-query.ts";
 import { renderView } from "./views.ts";
 import { div, h1, button, a } from "./dom.ts";
 
+// The API rejects a page sorted by more parameters
+const MAX_SORT_COLUMNS = 4;
+
 function getSortable(p: Expression): Path | null {
   const expressionParams = extractPaths(p);
   if (expressionParams.length === 1) return expressionParams[0];
@@ -66,6 +69,14 @@ export function init(args: URLSearchParams): Promise<Attrs> {
   }
   const filterStr = args.get("filter");
   const sortStr = args.get("sort");
+  let sort: Record<string, number> | undefined;
+  if (sortStr) {
+    // Drop the columns with the lowest weights, clicked longest ago
+    const columns = Object.entries<number>(JSON.parse(sortStr))
+      .sort(([, w1], [, w2]) => Math.abs(w2) - Math.abs(w1))
+      .slice(0, MAX_SORT_COLUMNS);
+    sort = Object.fromEntries(columns);
+  }
   const indexParameters = indexConfig;
   if (!indexParameters.length) {
     indexParameters.push({
@@ -77,7 +88,7 @@ export function init(args: URLSearchParams): Promise<Attrs> {
   }
   return Promise.resolve({
     filter: filterStr ? Expression.parse(filterStr) : undefined,
-    sort: sortStr ? JSON.parse(sortStr) : undefined,
+    sort,
     indexParameters,
   });
 }

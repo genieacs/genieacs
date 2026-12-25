@@ -6,7 +6,7 @@ import {
   likePrefix,
   parseLikePattern,
 } from "../common/expression/parser.ts";
-import Expression from "../common/expression.ts";
+import Expression, { Value } from "../common/expression.ts";
 import { decodeTag } from "../util.ts";
 import {
   SynthContextBase,
@@ -52,6 +52,12 @@ const TYPE_FIELDS: MongoType[][] = [
   ["string", "objectId"],
   ["bool"],
 ];
+
+// The latest Date, and the earliest if negative
+const MAX_DATE = 8.64e15;
+
+// Each one doubles the queries
+const MAX_MIXED_SORT_FIELDS = 4;
 
 function getParam(exp: Expression, collection: string): string {
   if (exp instanceof Expression.Cast) {
@@ -477,7 +483,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
 
         // Dates are whole milliseconds in the Date range
         if (possibleTypes.has("date")) {
-          const b = wholeBound(op, rhs, -8.64e15, 8.64e15);
+          const b = wholeBound(op, rhs, -MAX_DATE, MAX_DATE);
           if (b)
             clauses.push(new MongoClauseCompare(param, b[0], b[1], "date"));
         }
@@ -782,6 +788,16 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
         }
       }
 
+      // The same, but a descending sort can only skip the range in an index
+      if (getTypes(parameter, this.collection).includes("date")) {
+        const isDate = this.getVar(new MongoClauseType(parameter, "date"));
+        const inRange = this.getVar(
+          new MongoClauseCompare(parameter, "$gte", -MAX_DATE, "date"),
+        );
+        dcSet.push([trueLit(isDate), falseLit(inRange)]);
+        dcSet.push([falseLit(isDate), trueLit(inRange)]);
+      }
+
       if (parameter === "_id") dcSet.push([trueLit(isNull)]);
     }
     return dcSet;
@@ -858,17 +874,76 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
   }
 }
 
+export interface SortedQuery {
+  filter: Filter<unknown>;
+  // No row of the query sorts before this value of the first sort field
+  start: Value;
+}
+
+// Queries that MongoDB sorts as expressions do, for their results to be merged.
+// It sorts dates after all other types rather than as numbers, so each query
+// has either only dates or no dates in each sort field that can have both.
+export function toSortedQueries(
+  exp: Expression,
+  // MongoDB fields, in order of priority
+  sort: Record<string, number>,
+  resource: string,
+): SortedQuery[] {
+  const clause = Clause.fromExpression(normalize(exp));
+  const context = new MongoSynthContext(resource);
+  const minterms = clause.getMinterms(context, 0b100);
+
+  const mixedFields = Object.keys(sort).filter((field) => {
+    const types = getTypes(field, resource);
+    return types.includes("date") && types.length > 1;
+  });
+  if (mixedFields.length > MAX_MIXED_SORT_FIELDS) {
+    throw new Error(
+      `Cannot sort by more than ${MAX_MIXED_SORT_FIELDS} parameters with a limit`,
+    );
+  }
+
+  const filterFields = new Set(
+    minterms.flat().map((l) => context.getClause(litVar(l))!.parameter),
+  );
+
+  const [firstField, asc] = Object.entries(sort)[0] ?? ["", 1];
+  let queries: { minterms: Minterm[]; start: Value }[] = [
+    { minterms, start: asc > 0 ? null : true },
+  ];
+  const split = (isDate: MongoClause): void => {
+    const v = context.getVar(isDate);
+    const isFirst = isDate.parameter === firstField;
+    queries = queries.flatMap((q) => [
+      { ...q, minterms: q.minterms.map((m) => [...m, falseLit(v)]) },
+      {
+        minterms: q.minterms.map((m) => [...m, trueLit(v)]),
+        start: isFirst ? -asc * MAX_DATE : q.start,
+      },
+    ]);
+  };
+
+  for (const field of mixedFields)
+    if (filterFields.has(field)) split(new MongoClauseType(field, "date"));
+  queries = queries
+    .map((q) => ({ ...q, minterms: context.minimize(q.minterms) }))
+    .filter((q) => q.minterms.length);
+  // There's nothing to minimize with the other fields
+  for (const field of mixedFields)
+    if (!filterFields.has(field))
+      split(new MongoClauseCompare(field, "$gte", -MAX_DATE, "date"));
+
+  return queries.map((q) => ({
+    filter: EJSON.deserialize(context.toQuery(q.minterms)) as Filter<unknown>,
+    start: q.start,
+  }));
+}
+
 export function toMongoQuery(
   exp: Expression,
   resource: string,
 ): Filter<unknown> | false {
-  exp = normalize(exp);
-  const clause = Clause.fromExpression(normalize(exp));
-  const context = new MongoSynthContext(resource);
-  const minterms = clause.getMinterms(context, 0b100);
-  const minimized = context.minimize(minterms);
-  if (!minimized.length) return false;
-  return EJSON.deserialize(context.toQuery(minimized)) as Filter<unknown>;
+  return toSortedQueries(exp, {}, resource)[0]?.filter ?? false;
 }
 
 export function validQuery(exp: Expression, resource: string): void {

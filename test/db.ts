@@ -2,10 +2,12 @@ import test from "node:test";
 import assert from "node:assert";
 import { EJSON } from "bson";
 import { Filter } from "mongodb";
-import Expression from "../lib/common/expression.ts";
+import Expression, { Value } from "../lib/common/expression.ts";
 import { convertOldPrecondition } from "../lib/db/util.ts";
-import { toMongoQuery } from "../lib/db/synth.ts";
+import { toMongoQuery, toSortedQueries } from "../lib/db/synth.ts";
 import { bookmarkToExpression } from "../lib/common/expression/pagination.ts";
+
+const EARLIEST_DATE = { $date: { $numberLong: "-8640000000000000" } };
 
 void test("convertOldPrecondition", () => {
   const tests = [
@@ -138,7 +140,7 @@ void test("toMongoQuery", async () => {
       {
         $or: [
           { "Param1._value": { $type: "string" } },
-          { "Param1._value": { $type: "date" } },
+          { "Param1._value": { $gte: EARLIEST_DATE } },
           { "Param1._value": { $type: "number" } },
           { "Param1._value": { $eq: false } },
         ],
@@ -313,7 +315,7 @@ void test("toMongoQuery", async () => {
         $or: [
           {
             "Param1._value": {
-              $type: "date",
+              $gte: EARLIEST_DATE,
               $ne: { $date: "1970-01-01T00:00:00.004Z" },
             },
           },
@@ -325,7 +327,7 @@ void test("toMongoQuery", async () => {
       "AS_NUMBER(Param1) IS NULL",
       {
         "Param1._value": { $not: { $type: "number" } },
-        $and: [{ "Param1._value": { $not: { $type: "date" } } }],
+        $and: [{ "Param1._value": { $not: { $gte: EARLIEST_DATE } } }],
       },
     ],
     [
@@ -431,7 +433,7 @@ void test("toMongoQuery translates bookmark expressions", () => {
         $or: [
           { "Param1._value": { $eq: false }, _id: { $lte: "device-1" } },
           { "Param1._value": { $type: "string" } },
-          { "Param1._value": { $type: "date" } },
+          { "Param1._value": { $gte: EARLIEST_DATE } },
           { "Param1._value": { $type: "number" } },
           { "Param1._value": { $eq: null } },
         ],
@@ -473,4 +475,89 @@ void test("toMongoQuery translates bookmark expressions", () => {
     if (query) query = EJSON.serialize(query);
     assert.deepStrictEqual(query, expected, expr.toString());
   }
+});
+
+void test("toSortedQueries queries dates separately in mixed fields", () => {
+  const onlyDates = { $gte: EARLIEST_DATE };
+  const noDates = { $not: onlyDates };
+  const cases: [string, Record<string, number>, [Filter<unknown>, Value][]][] =
+    [
+      [
+        "TRUE",
+        { "Param1._value": 1 },
+        [
+          [{ "Param1._value": noDates }, null],
+          [{ "Param1._value": onlyDates }, -8.64e15],
+        ],
+      ],
+      [
+        "Param1 > 5",
+        { "Param1._value": -1, _id: 1 },
+        [
+          [
+            {
+              $or: [
+                { "Param1._value": { $type: "bool" } },
+                { "Param1._value": { $type: "string" } },
+                { "Param1._value": { $gt: 5 } },
+              ],
+            },
+            true,
+          ],
+          [
+            { "Param1._value": { $gt: { $date: "1970-01-01T00:00:00.005Z" } } },
+            8.64e15,
+          ],
+        ],
+      ],
+      // No dates to query
+      [
+        "Param1 > 'abc'",
+        { "Param1._value": 1 },
+        [
+          [
+            {
+              $or: [
+                { "Param1._value": { $type: "bool" } },
+                { "Param1._value": { $gt: "abc" } },
+              ],
+            },
+            null,
+          ],
+        ],
+      ],
+      // The first field can only have dates
+      [
+        "Param2 = 'abc'",
+        { _lastInform: -1, "Param1._value": 1 },
+        [
+          [{ "Param2._value": { $eq: "abc" }, "Param1._value": noDates }, true],
+          [
+            { "Param2._value": { $eq: "abc" }, "Param1._value": onlyDates },
+            true,
+          ],
+        ],
+      ],
+      ["FALSE", { "Param1._value": 1 }, []],
+    ];
+
+  for (const [filter, sort, expected] of cases) {
+    const queries = toSortedQueries(Expression.parse(filter), sort, "devices");
+    assert.deepStrictEqual(
+      queries.map((q) => [EJSON.serialize(q.filter), q.start]),
+      expected,
+      filter,
+    );
+  }
+});
+
+void test("toSortedQueries limits the number of mixed fields", () => {
+  const all = new Expression.Literal(true);
+  const sort: Record<string, number> = { _lastInform: 1, _id: 1 };
+  for (let i = 1; i <= 4; ++i) sort[`Param${i}._value`] = 1;
+  assert.strictEqual(toSortedQueries(all, sort, "devices").length, 16);
+  sort["Param5._value"] = 1;
+  assert.throws(() => toSortedQueries(all, sort, "devices"), {
+    message: "Cannot sort by more than 4 parameters with a limit",
+  });
 });

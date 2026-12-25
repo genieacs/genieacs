@@ -1,6 +1,6 @@
 import { Script } from "node:vm";
 import { Readable } from "node:stream";
-import { Filter, ObjectId, WithoutId } from "mongodb";
+import { FindCursor, ObjectId, WithoutId } from "mongodb";
 import { encodeTag, escapeRegExp } from "../util.ts";
 import { Fault, SessionFault, Task } from "../types.ts";
 import { collections, filesBucket, uploadsBucket } from "../db/db.ts";
@@ -13,7 +13,8 @@ import {
 import * as MongoTypes from "../db/types.ts";
 import Expression, { parseList, Value } from "../common/expression.ts";
 import Path from "../common/path.ts";
-import { toMongoQuery } from "../db/synth.ts";
+import { SortedQuery, toMongoQuery, toSortedQueries } from "../db/synth.ts";
+import MergeCursor from "../db/merge-cursor.ts";
 
 function processDeviceProjection(
   projection: Record<string, 1>,
@@ -311,25 +312,42 @@ export function query(
 
   // Mongo only rejects these once results are being streamed
   if ((options.skip ?? 0) < 0) throw new Error("Invalid skip");
-  const sort = Object.entries(options.sort ?? {});
+  // The largest weights come first
+  const sort = Object.entries(options.sort ?? {}).sort(
+    (a, b) => Math.abs(b[1]) - Math.abs(a[1]),
+  );
   if (sort.length > 32 || sort.some(([, v]) => !v))
     throw new Error("Invalid sort");
   for (const [k] of sort) Path.parse(k);
   for (const k of Object.keys(options.projection ?? {})) Path.parse(k);
 
+  let mongoSort = Object.fromEntries(sort.map(([k, v]) => [k, Math.sign(v)]));
+  if (resource === "devices") mongoSort = processDeviceSort(mongoSort);
+
+  // With a limit, the order decides which rows are returned, so it has to match
+  // that of expressions. Only device parameters can mix dates with other types.
+  const splitDates = resource === "devices" && options.limit! > 0;
   // Built now so an invalid filter throws before any results are streamed
-  return find(resource, toMongoQuery(filter, resource), options);
+  const queries = toSortedQueries(
+    filter,
+    splitDates ? mongoSort : {},
+    resource,
+  );
+  return find(resource, queries, { ...options, sort: mongoSort });
 }
 
 async function* find(
   resource: string,
-  q: Filter<unknown> | false,
+  queries: SortedQuery[],
   options: QueryOptions,
 ): AsyncGenerator<any, void, undefined> {
-  if (!q) return;
+  if (!queries.length) return;
 
   const collection = collections[resource as keyof typeof collections];
-  const cursor = collection.find(q);
+  const cursor =
+    queries.length > 1
+      ? new MergeCursor(collection, queries)
+      : collection.find(queries[0].filter);
   if (options.projection) {
     let projection = options.projection;
     if (resource === "devices")
@@ -340,19 +358,13 @@ async function* find(
     cursor.project(projection);
   }
 
-  if (resource === "users") cursor.project({ password: 0, salt: 0 });
+  if (resource === "users")
+    (cursor as FindCursor).project({ password: 0, salt: 0 });
 
   if (options.skip) cursor.skip(options.skip);
   if (options.limit) cursor.limit(options.limit);
 
-  if (options.sort) {
-    let s = Object.entries(options.sort)
-      .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
-      .reduce((obj, [k, v]) => Object.assign(obj, { [k]: Math.sign(v) }), {});
-
-    if (resource === "devices") s = processDeviceSort(s);
-    cursor.sort(s);
-  }
+  if (options.sort) cursor.sort(options.sort as Record<string, 1 | -1>);
 
   for await (let doc of cursor as AsyncIterable<any>) {
     if (resource === "devices") doc = flattenDevice(doc);
