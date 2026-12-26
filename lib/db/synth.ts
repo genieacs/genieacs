@@ -336,6 +336,65 @@ class MongoClauseLike extends MongoClause {
   }
 }
 
+// Leaves out the variables of a don't-care set that are unlikely to shorten the
+// result, going by the rules alone. They make long lists slow.
+function pruneDcSet(minterms: Minterm[], dcSet: Minterm[]): Minterm[] {
+  const used = new Set(minterms.flat().map(litVar));
+  const kept = new Set(used);
+  // A variable can only replace two others that a rule relates it to
+  for (const rule of dcSet) {
+    if (rule.filter((l) => used.has(litVar(l))).length > 1)
+      for (const l of rule) kept.add(litVar(l));
+  }
+
+  // What each literal implies, from the rules of two
+  const implied = new Map<number, Set<number>>();
+  for (const [a, b] of dcSet.filter((rule) => rule.length === 2)) {
+    for (const [l1, l2] of [
+      [a, b],
+      [b, a],
+    ]) {
+      if (!implied.has(l1)) implied.set(l1, new Set());
+      implied.get(l1)!.add(notLit(l2));
+    }
+  }
+
+  // Bias may prefer an equivalent variable
+  for (const v of kept) {
+    for (const l of implied.get(trueLit(v)) ?? [])
+      if (implied.get(l)?.has(trueLit(v))) kept.add(litVar(l));
+  }
+
+  const res = dcSet.filter((rule) => rule.every((l) => kept.has(litVar(l))));
+  // Relate the ones that were only related through those left out
+  for (const l1 of [...kept].flatMap((v) => [trueLit(v), falseLit(v)])) {
+    const direct = implied.get(l1);
+    const reached = new Set(direct);
+    for (const l2 of reached) {
+      if (!kept.has(litVar(l2)))
+        for (const l3 of implied.get(l2) ?? []) reached.add(l3);
+      else if (l1 < notLit(l2) && !direct!.has(l2)) res.push([l1, notLit(l2)]);
+    }
+  }
+
+  // Two literals that are never TRUE together only affect the result if a
+  // minterm has both, or something depends on one of them being FALSE
+  const mintermsOf = new Map<number, Minterm[]>();
+  for (const m of minterms) {
+    for (const l of m) {
+      if (!mintermsOf.has(l)) mintermsOf.set(l, []);
+      mintermsOf.get(l)!.push(m);
+    }
+  }
+  const literals = new Set([...minterms, ...res].flat());
+  return res.filter((rule) => {
+    if (rule.length !== 2 || rule.some((l) => literals.has(notLit(l))))
+      return true;
+    const [m1, m2] = rule.map((l) => mintermsOf.get(l));
+    return !m1 || !m2 || m1.some((m) => m2.includes(m));
+  });
+}
+
 class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
   constructor(private readonly collection: string) {
     super();
@@ -677,16 +736,28 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
             else if (v === "ffffffffffffffffffffffff")
               dcSet.push([trueLit(gt)]);
           }
+          // Some of these follow from others, but pruneDcSet() looks at one rule
+          // at a time to decide which variables to keep
           dcSet.push([trueLit(lt), trueLit(gte)]);
-          dcSet.push([trueLit(gt), falseLit(gte)]);
-          dcSet.push([falseLit(eq), falseLit(lt), trueLit(lte)]);
+          dcSet.push([trueLit(gt), trueLit(lte)]);
+          dcSet.push([trueLit(lt), falseLit(lte)]);
+          dcSet.push([trueLit(eq), falseLit(lte)]);
           dcSet.push([trueLit(eq), falseLit(gte)]);
-          dcSet.push([trueLit(eq), trueLit(gt)]);
+          dcSet.push([trueLit(gt), falseLit(gte)]);
+          dcSet.push([trueLit(lte), falseLit(isType)]);
+          dcSet.push([trueLit(gte), falseLit(isType)]);
+          dcSet.push([trueLit(lte), falseLit(lt), falseLit(eq)]);
+          dcSet.push([trueLit(gte), falseLit(gt), falseLit(eq)]);
+          dcSet.push([trueLit(isType), falseLit(lt), falseLit(gte)]);
+          dcSet.push([trueLit(isType), falseLit(gt), falseLit(lte)]);
+          dcSet.push([
+            trueLit(isType),
+            falseLit(lt),
+            falseLit(eq),
+            falseLit(gt),
+          ]);
 
-          if (i === 0) {
-            dcSet.push([falseLit(isType), trueLit(gte)]);
-            dcSet.push([falseLit(isType), trueLit(lt)]);
-          } else {
+          if (i > 0) {
             const gt2 = this.getVar(
               new MongoClauseCompare(
                 parameter,
@@ -703,12 +774,9 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
                 type,
               ),
             );
-            dcSet.push([falseLit(gt2), trueLit(gte)]);
-            dcSet.push([falseLit(gt2), falseLit(lte2), trueLit(lt)]);
+            dcSet.push([trueLit(gte), falseLit(gt2)]);
+            dcSet.push([trueLit(lte2), falseLit(lt)]);
           }
-
-          if (i === valuesSorted.length - 1)
-            dcSet.push([trueLit(isType), falseLit(gt), falseLit(lte)]);
         }
       }
 
@@ -800,7 +868,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
 
       if (parameter === "_id") dcSet.push([trueLit(isNull)]);
     }
-    return dcSet;
+    return pruneDcSet(minterms, dcSet);
   }
 
   // Drop a $type before a comparison, which says more
