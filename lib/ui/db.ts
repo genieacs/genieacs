@@ -189,9 +189,8 @@ function flattenPreset(
       Expression.parse(p.precondition as string);
     } catch {
       const e = convertOldPrecondition(JSON.parse(p.precondition as string));
-      if (e instanceof Expression.Literal && e.value)
-        p.precondition = e.toString();
-      else p.precondition = "";
+      const isAlways = e instanceof Expression.Literal && e.value;
+      p.precondition = isAlways ? "" : e.toString();
     }
   }
 
