@@ -5,10 +5,16 @@ import { encodeTag, escapeRegExp } from "../util.ts";
 import { Fault, SessionFault, Task } from "../types.ts";
 import { collections, filesBucket, uploadsBucket } from "../db/db.ts";
 import { validateViewScript } from "../bundle-views.ts";
-import { convertOldPrecondition, optimizeProjection } from "../db/util.ts";
+import { optimizeProjection } from "../db/util.ts";
 import * as MongoTypes from "../db/types.ts";
 import Expression, { parseList, Value } from "../common/expression.ts";
 import { toMongoQuery } from "../db/synth.ts";
+import {
+  compilePreset,
+  parseArgument,
+  parsePrecondition,
+  serializeArgument,
+} from "../presets.ts";
 
 function processDeviceProjection(
   projection: Record<string, 1>,
@@ -187,10 +193,13 @@ function flattenPreset(
       // Try parse to check expression validity
       Expression.parse(p.precondition as string);
     } catch {
-      const e = convertOldPrecondition(JSON.parse(p.precondition as string));
-      if (e instanceof Expression.Literal && e.value)
-        p.precondition = e.toString();
-      else p.precondition = "";
+      try {
+        const e = parsePrecondition(p.precondition as string);
+        const isAlways = e instanceof Expression.Literal && e.value;
+        p.precondition = isAlways ? "" : e.toString();
+      } catch {
+        // Invalid, and so ignored. Shown as is for it to be corrected.
+      }
     }
   }
 
@@ -208,14 +217,19 @@ function flattenPreset(
   const provision = configurations?.[0];
   if (
     configurations?.length === 1 &&
-    provision.type === "provision" &&
+    provision?.type === "provision" &&
     provision.name &&
     provision.name.length
   ) {
     p.provision = provision.name;
-    p.provisionArgs = provision.args
-      ? provision.args.map((a: unknown) => String(a)).join(", ")
-      : "";
+    try {
+      p.provisionArgs = (provision.args ?? [])
+        .map((a) => parseArgument(a).toString())
+        .join(", ");
+    } catch {
+      // Invalid, and so ignored
+      p.provisionArgs = "";
+    }
   }
 
   delete p.configurations;
@@ -269,11 +283,13 @@ function preProcessPreset(data: Record<string, unknown>): MongoTypes.Preset {
   const configuration = {
     type: "provision",
     name: preset.provision,
-    args: null as Expression[] | null,
+    args: null as unknown[] | null,
   };
 
   if (preset.provisionArgs)
-    configuration.args = parseList(preset.provisionArgs as string);
+    configuration.args = parseList(preset.provisionArgs as string).map(
+      serializeArgument,
+    );
 
   delete preset.provision;
   delete preset.provisionArgs;
@@ -387,6 +403,7 @@ export async function putPreset(
   object: Record<string, unknown>,
 ): Promise<void> {
   const p = preProcessPreset(object);
+  compilePreset({ ...p, _id: id }, []);
   await collections.presets.replaceOne({ _id: id }, p, { upsert: true });
 }
 
@@ -454,6 +471,12 @@ export async function putConfig(
   id: string,
   object: WithoutId<MongoTypes.Config>,
 ): Promise<void> {
+  // Those of the UI aren't necessarily expressions
+  if (!id.startsWith("ui.")) {
+    if (typeof object.value !== "string" || !object.value)
+      throw new Error("Missing 'value' property");
+    Expression.parse(object.value);
+  }
   await collections.config.replaceOne({ _id: id }, object, { upsert: true });
 }
 
@@ -465,6 +488,8 @@ export async function putPermission(
   id: string,
   object: WithoutId<MongoTypes.Permission>,
 ): Promise<void> {
+  Expression.parse(object.filter || "true");
+  Expression.parse(object.validate || "true");
   await collections.permissions.replaceOne({ _id: id }, object, {
     upsert: true,
   });
@@ -478,6 +503,8 @@ export async function putUser(
   id: string,
   object: Partial<WithoutId<MongoTypes.User>>,
 ): Promise<void> {
+  if (object.roles != null && typeof object.roles !== "string")
+    throw new Error("Property 'roles' must be a string");
   // update instead of replace to keep the password if not set by user
   await collections.users.updateOne(
     { _id: id },

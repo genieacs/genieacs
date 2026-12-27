@@ -279,10 +279,14 @@ export function parseList(input: string): Expression[] {
   const cursor = new Cursor(input);
   cursor.skipwhitespace();
   if (!cursor.charCode) return res;
-  res.push(parseExpression(cursor));
-  while (cursor.charCode === CHAR_COMMA) {
-    cursor.step();
+  for (;;) {
+    // Otherwise the comma is taken to be part of what's before it
+    cursor.descend([CHAR_COMMA]);
     res.push(parseExpression(cursor));
+    cursor.ascend();
+    cursor.skipwhitespace();
+    if (cursor.charCode !== CHAR_COMMA) break;
+    cursor.step();
   }
   if (cursor.charCode) throw new Error("Unexpected character");
   return res;

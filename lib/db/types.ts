@@ -135,7 +135,7 @@ type Configuration =
   | { type: "delete_tag"; tag: string }
   | { type: "add_object"; name: string; object: string }
   | { type: "delete_object"; name: string; object: string }
-  | { type: "provision"; name: string; args?: string[] };
+  | { type: "provision"; name: string; args?: unknown[] | null };
 
 export interface Preset {
   _id: string;

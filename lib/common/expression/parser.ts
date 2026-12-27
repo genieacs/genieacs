@@ -220,7 +220,7 @@ export function parseExpression(cursor: Cursor, presedence = 0): Expression {
     const str = cursor.read(cursor2);
     cursor.sync(cursor2);
     cursor.step();
-    return new Expression.Literal(interpretEscapes(str));
+    lhs = new Expression.Literal(interpretEscapes(str));
   } else if (char === CHAR_SINGLE_QUOTE) {
     cursor.step();
     const cursor2 = cursor.fork();
@@ -236,7 +236,7 @@ export function parseExpression(cursor: Cursor, presedence = 0): Expression {
     const str = cursor.read(cursor2);
     cursor.sync(cursor2);
     cursor.step();
-    return new Expression.Literal(str.replaceAll("''", "'"));
+    lhs = new Expression.Literal(str.replaceAll("''", "'"));
   } else {
     const cursor2 = cursor.fork();
     cursor.walk(

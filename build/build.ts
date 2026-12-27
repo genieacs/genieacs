@@ -93,7 +93,7 @@ const ASSETS = {} as {
 const assetsPlugin = {
   name: "assets",
   setup(build) {
-    build.onLoad({ filter: /\/build\/assets.ts$/ }, () => {
+    build.onLoad({ filter: /[\\/]build[\\/]assets\.ts$/ }, () => {
       const lines = Object.entries(ASSETS).map(
         ([k, v]) => `export const ${k} = ${JSON.stringify(v)};`,
       );
@@ -105,7 +105,7 @@ const assetsPlugin = {
 const seedPlugin = {
   name: "seed",
   setup(build) {
-    build.onLoad({ filter: /\/seed\// }, (args) => {
+    build.onLoad({ filter: /[\\/]seed[\\/]/ }, (args) => {
       if (args.with?.["type"] !== "text") return undefined;
       let contents = fs.readFileSync(args.path, "utf8");
       // Strip TypeScript directives that are only needed for type-checking
@@ -262,10 +262,13 @@ async function generateCss(): Promise<void> {
   const tailwindPlugin = {
     name: "tailwind",
     setup(build) {
-      build.onLoad({ filter: /\/ui\/css\/app.css$/ }, async (args) => {
-        const res = await execAsync(`npx @tailwindcss/cli -i ${args.path}`);
-        return { loader: "css", contents: res.stdout };
-      });
+      build.onLoad(
+        { filter: /[\\/]ui[\\/]css[\\/]app\.css$/ },
+        async (args) => {
+          const res = await execAsync(`npx @tailwindcss/cli -i "${args.path}"`);
+          return { loader: "css", contents: res.stdout };
+        },
+      );
     },
   } as esbuild.Plugin;
 

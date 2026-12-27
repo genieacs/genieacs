@@ -2,8 +2,9 @@ import * as crypto from "node:crypto";
 import { collections } from "../db/db.ts";
 import Expression, { Value } from "../common/expression.ts";
 import { Users, Permissions, Config, UiConfig, Views } from "../types.ts";
-import { LocalCache } from "../local-cache.ts";
-import { bundleViews } from "../bundle-views.ts";
+import { LocalCache, forEachUsable } from "../local-cache.ts";
+import { bundleViews, validateViewScript } from "../bundle-views.ts";
+import * as logger from "../logger.ts";
 
 interface Snapshot {
   permissions: Permissions;
@@ -22,19 +23,16 @@ async function fetchPermissions(): Promise<[string, Permissions]> {
     .digest("hex");
   const permissions: Permissions = {};
 
-  for (const p of perms) {
-    if (!permissions[p.role]) permissions[p.role] = {};
-    if (!permissions[p.role][p.access]) permissions[p.role][p.access] = {};
-
-    let validate: Expression;
-    if (p.validate) validate = Expression.parse(p.validate);
-    else validate = new Expression.Literal(true);
-    permissions[p.role][p.access][p.resource] = {
+  forEachUsable("permission", perms, (p) => {
+    const permission = {
       access: p.access,
       filter: Expression.parse(p.filter || "true"),
-      validate,
+      validate: Expression.parse(p.validate || "true"),
     };
-  }
+    permissions[p.role] ??= {};
+    permissions[p.role][p.access] ??= {};
+    permissions[p.role][p.access][p.resource] = permission;
+  });
 
   return [h, permissions];
 }
@@ -48,13 +46,13 @@ async function fetchUsers(): Promise<[string, Users]> {
     .digest("hex");
   const users: Users = {};
 
-  for (const user of _users) {
+  forEachUsable("user", _users, (user) => {
     users[user._id] = {
       password: user.password,
       salt: user.salt,
       roles: user.roles.split(",").map((s) => s.trim()),
     };
-  }
+  });
 
   return [h, users];
 }
@@ -68,15 +66,14 @@ async function fetchConfig(): Promise<[string, Config, UiConfig]> {
 
   const _config: Config = {};
 
-  for (const c of conf) {
+  forEachUsable("config", conf, (c) => {
     if (c._id.startsWith("ui.")) {
       ui[c._id.slice(3)] = c.value;
-      continue;
+      return;
     }
     // Evaluate expressions to simplify them
-    const val = Expression.parse(c.value).evaluate((e) => e);
-    _config[c._id] = val;
-  }
+    _config[c._id] = Expression.parse(c.value).evaluate((e) => e);
+  });
 
   return [h, _config, ui];
 }
@@ -86,9 +83,18 @@ async function fetchViews(): Promise<[string, Views]> {
   const h = crypto.createHash("md5").update(JSON.stringify(res)).digest("hex");
   const views: Views = {};
   for (const r of res) {
-    views[r["_id"]] = {
-      md5: crypto.createHash("md5").update(r["script"]).digest("hex"),
-      script: r.script,
+    // One that doesn't compile would prevent all others from loading
+    const error = await validateViewScript(r._id, r.script ?? "");
+    if (error) {
+      logger.warn({ message: "Ignoring invalid view", id: r._id, error });
+      continue;
+    }
+    views[r._id] = {
+      md5: crypto
+        .createHash("md5")
+        .update(r.script ?? "")
+        .digest("hex"),
+      script: r.script ?? "",
     };
   }
   return [h, views];

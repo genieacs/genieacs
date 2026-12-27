@@ -59,7 +59,7 @@ const VALID_PARAM_TYPES = new Set([
   "xsd:hexBinary",
 ]);
 
-function initDeviceData(): DeviceData {
+export function initDeviceData(): DeviceData {
   return {
     paths: new PathSet(),
     timestamps: new VersionedMap(),

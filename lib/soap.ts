@@ -839,7 +839,7 @@ function RequestDownloadResponse(): string {
 function AcsFault(f: CpeFault): string {
   const detail = f.detail;
   if (!detail) throw new Error("CpeFault.detail missing");
-  return `<soap-env:Body:Fault><faultcode>${encodeEntities(
+  return `<soap-env:Fault><faultcode>${encodeEntities(
     f.faultCode,
   )}</faultcode><faultstring>${encodeEntities(
     f.faultString,
@@ -847,7 +847,7 @@ function AcsFault(f: CpeFault): string {
     detail.faultCode,
   )}</FaultCode><FaultString>${encodeEntities(
     detail.faultString,
-  )}</FaultString></cwmp:Fault></detail></soap-env:Body:Fault>`;
+  )}</FaultString></cwmp:Fault></detail></soap-env:Fault>`;
 }
 
 function faultStruct(xml: Element): FaultStruct {
@@ -958,6 +958,14 @@ function fault(xml: Element): CpeFault {
   return { faultCode, faultString, detail } as CpeFault;
 }
 
+// Some devices wrap values in CDATA sections, which the parser doesn't support
+function convertCdata(body: string): string {
+  if (!body.includes("<![CDATA[")) return body;
+  return body.replace(/<!\[CDATA\[([\s\S]*?)\]\]>/g, (_, text: string) =>
+    encodeEntities(text),
+  );
+}
+
 export function request(
   body: string,
   warn: Record<string, unknown>[],
@@ -976,7 +984,7 @@ export function request(
 
   if (!body.length) return rpc;
 
-  const xml = parseXml(body);
+  const xml = parseXml(convertCdata(body));
 
   if (!xml.children.length) return rpc;
 
