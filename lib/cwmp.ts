@@ -1054,6 +1054,8 @@ async function responseUnauthorized(
 
       resHeaders["WWW-Authenticate"] = d;
     }
+    // Or else it's taken to have timed out
+    sessionContext.lastActivity = Date.now();
     currentSessions.set(sessionContext.httpRequest.socket, sessionContext);
   }
 
