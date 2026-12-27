@@ -280,13 +280,16 @@ export async function saveDevice(
     const valueType1 = (((diff[1] || {}).value || [])[1] || [])[1];
     const valueType2 = (((diff[2] || {}).value || [])[1] || [])[1];
     const valueTimestamp1 = ((diff[1] || {}).value || [])[0];
-    const valueTimestamp2 = ((diff[2] || {}).value || [])[0];
+    // Param timestamps may be greater than session timestamp to track revisions
+    const clip = (t: number | undefined): number | undefined =>
+      t == null ? undefined : Math.min(t, sessionTimestamp);
+    const valueTimestamp2 = clip(diff[2]?.value?.[0]);
     const object1 = ((diff[1] || {}).object || [])[1];
     const object2 = ((diff[2] || {}).object || [])[1];
     const writable2 = ((diff[2] || {}).writable || [])[1];
     const writable1 = ((diff[1] || {}).writable || [])[1];
     const attributesTimestamp1 = ((diff[1] || {}).notification || [])[0];
-    const attributesTimestamp2 = ((diff[2] || {}).notification || [])[0];
+    const attributesTimestamp2 = clip(diff[2]?.notification?.[0]);
     const notification1 = ((diff[1] || {}).notification || [])[1];
     const notification2 = ((diff[2] || {}).notification || [])[1];
     const accessList1 = ((diff[1] || {}).accessList || [])[1];
