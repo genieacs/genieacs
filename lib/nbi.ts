@@ -99,7 +99,7 @@ export async function listener(
   return handler(request, response, url, body);
 }
 
-function parseObject(body: Buffer): Record<string, unknown> {
+function parseObject(body: Buffer | string): Record<string, unknown> {
   const value = JSON.parse(body.toString());
   if (!value || typeof value !== "object" || Array.isArray(value))
     throw new Error("Expected a JSON object");
@@ -301,8 +301,10 @@ async function handler(
       let task;
       if (body.length) {
         try {
-          task = JSON.parse(body.toString());
+          task = parseObject(body) as any;
           task.device = deviceId;
+          // Validate a copy as this fills in a timestamp
+          apiFunctions.sanitizeTask({ ...task });
         } catch (err) {
           if (!(err instanceof Error)) throw err;
           response.writeHead(400);
@@ -570,7 +572,8 @@ async function handler(
         await filesBucket.delete(filename as unknown as ObjectId);
       } catch (err) {
         if (!(err instanceof Error)) throw err;
-        if (err.message.startsWith("FileNotFound")) {
+        // The wording depends on the version of the driver
+        if (/^file ?not ?found/i.test(err.message)) {
           response.writeHead(404);
           response.end("404 Not Found");
           return;
@@ -657,7 +660,7 @@ async function handler(
     let q = {};
     if (url.searchParams.has("query")) {
       try {
-        q = JSON.parse(url.searchParams.get("query") as string);
+        q = parseObject(url.searchParams.get("query") as string);
         assertSafeQueryFilter(q);
       } catch (err) {
         if (!(err instanceof Error)) throw err;
@@ -697,7 +700,7 @@ async function handler(
     if (url.searchParams.has("sort")) {
       let s;
       try {
-        s = JSON.parse(url.searchParams.get("sort") as string);
+        s = parseObject(url.searchParams.get("sort") as string);
       } catch (err) {
         if (!(err instanceof Error)) throw err;
         response.writeHead(400);
