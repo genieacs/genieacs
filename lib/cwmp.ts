@@ -21,6 +21,7 @@ import {
   fetchDevice,
   getDueTasks,
   getFaults,
+  getLastInform,
   getOperations,
   saveDevice,
   saveFault,
@@ -1068,6 +1069,61 @@ async function responseUnauthorized(
   httpResponse.end(body);
 }
 
+async function loadDevice(sessionContext: SessionContext): Promise<void> {
+  const parameters = await fetchDevice(
+    sessionContext.deviceId,
+    sessionContext.timestamp,
+  );
+
+  sessionContext.deviceData = session.initDeviceData();
+  // Device not available in database, mark as new
+  sessionContext.new = !parameters;
+  for (const p of parameters ?? []) {
+    const path = sessionContext.deviceData.paths.add(p[0]);
+    sessionContext.deviceData.timestamps.set(path, p[1], 0);
+    if (p[2]) sessionContext.deviceData.attributes.set(path, p[2], 0);
+  }
+}
+
+// Whether the device was loaded before its previous session was fully saved
+async function isDeviceOutdated(
+  sessionContext: SessionContext,
+): Promise<boolean> {
+  let loaded: number | null = null;
+  if (!sessionContext.new) {
+    const { paths, attributes } = sessionContext.deviceData;
+    const path = paths.get("Events.Inform");
+    const attrs = path && attributes.get(path, 0);
+    loaded = +(attrs?.value?.[1]?.[0] ?? 0);
+  }
+  return loaded !== (await getLastInform(sessionContext.deviceId));
+}
+
+// Must be called while holding the session's lock. Otherwise, a device that
+// returns right after its previous session may miss what's still being saved, and
+// for example the outcome of a download wouldn't be recognized.
+async function loadQueues(sessionContext: SessionContext): Promise<void> {
+  const { deviceId, timestamp } = sessionContext;
+  const [[tasks], faults, operations] = await Promise.all([
+    getDueTasks(deviceId, timestamp),
+    getFaults(deviceId),
+    getOperations(deviceId),
+  ]);
+
+  sessionContext.tasks = tasks;
+  sessionContext.operations = operations;
+  sessionContext.faults = faults;
+  for (const [k, v] of Object.entries(faults)) {
+    if (v.expiry != null && v.expiry <= timestamp) {
+      // Delete expired faults
+      delete faults[k];
+      sessionContext.faultsTouched[k] = true;
+    } else {
+      sessionContext.retries[k] = v.retries ?? 0;
+    }
+  }
+}
+
 async function processRequest(
   sessionContext: SessionContext,
   rpc: SoapMessage,
@@ -1083,7 +1139,7 @@ async function processRequest(
     if (rpc.cpeRequest?.name !== "Inform")
       return reportBadState(sessionContext);
 
-    const res = await inform(sessionContext, rpc);
+    let res = await inform(sessionContext, rpc);
 
     sessionContext.debug = !!localCache.getConfig(
       sessionContext.cacheSnapshot,
@@ -1155,6 +1211,15 @@ async function processRequest(
 
     sessionContext.state = 1;
     sessionContext.authState = 2;
+
+    const [outdated] = await Promise.all([
+      isDeviceOutdated(sessionContext),
+      loadQueues(sessionContext),
+    ]);
+    if (outdated) {
+      await loadDevice(sessionContext);
+      res = await inform(sessionContext, rpc);
+    }
 
     logger.accessInfo({
       sessionContext: sessionContext,
@@ -1604,40 +1669,7 @@ async function listenerAsync(
     cacheSnapshot,
   );
 
-  const [dueTasks, faults, operations] = await Promise.all([
-    getDueTasks(deviceId, _sessionContext.timestamp),
-    getFaults(deviceId),
-    getOperations(deviceId),
-  ]);
-
-  _sessionContext.tasks = dueTasks[0];
-  _sessionContext.operations = operations;
-  _sessionContext.faults = faults;
-  for (const [k, v] of Object.entries(_sessionContext.faults)) {
-    if (v.expiry != null && v.expiry <= _sessionContext.timestamp) {
-      // Delete expired faults
-      delete _sessionContext.faults[k];
-      _sessionContext.faultsTouched[k] = true;
-    } else {
-      _sessionContext.retries[k] = v.retries ?? 0;
-    }
-  }
-
-  const parameters = await fetchDevice(
-    _sessionContext.deviceId,
-    _sessionContext.timestamp,
-  );
-
-  if (parameters) {
-    for (const p of parameters) {
-      const path = _sessionContext.deviceData.paths.add(p[0]);
-      _sessionContext.deviceData.timestamps.set(path, p[1], 0);
-      if (p[2]) _sessionContext.deviceData.attributes.set(path, p[2], 0);
-    }
-  } else {
-    // Device not available in database, mark as new
-    _sessionContext.new = true;
-  }
+  await loadDevice(_sessionContext);
 
   return processRequest(_sessionContext, rpc, parseWarnings, bodyStr);
 }

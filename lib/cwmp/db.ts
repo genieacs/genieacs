@@ -222,6 +222,15 @@ export async function fetchDevice(
   return res;
 }
 
+// The start of the device's latest session, or null if it doesn't exist
+export async function getLastInform(deviceId: string): Promise<number | null> {
+  const device = await collections.devices.findOne(
+    { _id: deviceId },
+    { projection: { _lastInform: 1 } },
+  );
+  return device && +(device._lastInform ?? 0);
+}
+
 export async function saveDevice(
   deviceId: string,
   deviceData: DeviceData,
