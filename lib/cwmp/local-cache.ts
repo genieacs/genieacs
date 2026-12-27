@@ -13,6 +13,7 @@ import {
   Config,
 } from "../types.ts";
 import { LocalCache } from "../local-cache.ts";
+import { parseArgument } from "../presets.ts";
 
 interface Snapshot {
   presets: Preset[];
@@ -143,10 +144,7 @@ async function fetchPresets(): Promise<[string, Preset[]]> {
           break;
 
         case "provision":
-          _provisions.push([
-            c.name,
-            ...(c.args || []).map((a) => Expression.parse(a)),
-          ]);
+          _provisions.push([c.name, ...(c.args || []).map(parseArgument)]);
           break;
 
         case "add_object":

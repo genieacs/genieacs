@@ -9,6 +9,7 @@ import { convertOldPrecondition, optimizeProjection } from "../db/util.ts";
 import * as MongoTypes from "../db/types.ts";
 import Expression, { parseList, Value } from "../common/expression.ts";
 import { toMongoQuery } from "../db/synth.ts";
+import { parseArgument, serializeArgument } from "../presets.ts";
 
 function processDeviceProjection(
   projection: Record<string, 1>,
@@ -213,9 +214,9 @@ function flattenPreset(
     provision.name.length
   ) {
     p.provision = provision.name;
-    p.provisionArgs = provision.args
-      ? provision.args.map((a: unknown) => String(a)).join(", ")
-      : "";
+    p.provisionArgs = (provision.args ?? [])
+      .map((a) => parseArgument(a).toString())
+      .join(", ");
   }
 
   delete p.configurations;
@@ -269,11 +270,13 @@ function preProcessPreset(data: Record<string, unknown>): MongoTypes.Preset {
   const configuration = {
     type: "provision",
     name: preset.provision,
-    args: null as Expression[] | null,
+    args: null as unknown[] | null,
   };
 
   if (preset.provisionArgs)
-    configuration.args = parseList(preset.provisionArgs as string);
+    configuration.args = parseList(preset.provisionArgs as string).map(
+      serializeArgument,
+    );
 
   delete preset.provision;
   delete preset.provisionArgs;
