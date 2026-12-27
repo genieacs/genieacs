@@ -20,6 +20,7 @@ import { getRequestOrigin } from "./forwarded.ts";
 import { acquireLock, releaseLock } from "./lock.ts";
 import { ResourceLockedError } from "./common/errors.ts";
 import Expression from "./common/expression.ts";
+import { compilePreset } from "./presets.ts";
 
 // MongoDB query operators that permit server-side JavaScript evaluation. They
 // must never be honored in a client-supplied ?query= filter, independent of
@@ -98,6 +99,13 @@ export async function listener(
   return handler(request, response, url, body);
 }
 
+function parseObject(body: Buffer): Record<string, unknown> {
+  const value = JSON.parse(body.toString());
+  if (!value || typeof value !== "object" || Array.isArray(value))
+    throw new Error("Expected a JSON object");
+  return value;
+}
+
 async function handler(
   request: IncomingMessage,
   response: ServerResponse,
@@ -110,14 +118,15 @@ async function handler(
     if (request.method === "PUT") {
       let preset;
       try {
-        preset = JSON.parse(body.toString());
+        preset = parseObject(body) as any;
+        preset._id = presetName;
+        compilePreset(preset, []);
       } catch (err) {
         if (!(err instanceof Error)) throw err;
         response.writeHead(400);
         response.end(`${err.name}: ${err.message}`);
         return;
       }
-      preset._id = presetName;
       await collections.presets.replaceOne({ _id: presetName }, preset, {
         upsert: true,
       });
@@ -138,7 +147,7 @@ async function handler(
     if (request.method === "PUT") {
       let object;
       try {
-        object = JSON.parse(body.toString());
+        object = parseObject(body) as any;
       } catch (err) {
         if (!(err instanceof Error)) throw err;
         response.writeHead(400);
