@@ -107,59 +107,56 @@ async function authenticate(
 
   const res = await authExpression.evaluateAsync(
     async (e: Expression): Promise<Expression> => {
-      e = session.configContextCallback(sessionContext, e);
-      if (e instanceof Expression.Parameter)
-        return new Expression.Literal(null);
+      if (
+        !(e instanceof Expression.FunctionCall) ||
+        (e.name !== "EXT" && e.name !== "AUTH")
+      )
+        return session.configContextCallback(sessionContext, e);
 
-      if (e instanceof Expression.FunctionCall) {
-        if (e.name === "NOW")
-          return new Expression.Literal(sessionContext.timestamp);
-        if (e.name === "EXT") {
-          if (!e.args.every((a) => a instanceof Expression.Literal))
-            return new Expression.Literal(null);
+      if (e.name === "EXT") {
+        if (!e.args.every((a) => a instanceof Expression.Literal))
+          return new Expression.Literal(null);
 
-          const args = e.args.map((a) => a.value?.toString() ?? "");
-          if (typeof args[0] !== "string" || typeof args[1] !== "string")
-            return new Expression.Literal(null);
+        const args = e.args.map((a) => a.value?.toString() ?? "");
+        if (typeof args[0] !== "string" || typeof args[1] !== "string")
+          return new Expression.Literal(null);
 
-          const { fault, value } = await extensions.run(args);
-          if (fault) return new Expression.Literal(null);
-          return new Expression.Literal(value);
-        } else if (e.name === "AUTH") {
-          if (e.args.every((a) => a instanceof Expression.Literal)) {
-            const username = e.args[0].value;
-            const password = e.args[1].value;
-            if (username != null && password != null && authentication) {
-              if (authentication["method"] === "basic") {
-                return new Expression.Literal(
-                  authentication["username"] === username.toString() &&
-                    authentication["password"] === password.toString(),
-                );
-              }
+        const { fault, value } = await extensions.run(args);
+        if (fault) return new Expression.Literal(null);
+        return new Expression.Literal(value);
+      }
 
-              if (authentication["method"] === "digest") {
-                const expected = auth.digest(
-                  username.toString(),
-                  REALM,
-                  password.toString(),
-                  authentication["nonce"] ?? "",
-                  "POST",
-                  authentication["uri"] ?? "",
-                  authentication["qop"],
-                  body,
-                  authentication["cnonce"],
-                  authentication["nc"],
-                );
-                return new Expression.Literal(
-                  expected === authentication["response"],
-                );
-              }
-            }
+      if (e.args.every((a) => a instanceof Expression.Literal)) {
+        const username = e.args[0].value;
+        const password = e.args[1].value;
+        if (username != null && password != null && authentication) {
+          if (authentication["method"] === "basic") {
+            return new Expression.Literal(
+              authentication["username"] === username.toString() &&
+                authentication["password"] === password.toString(),
+            );
           }
-          return new Expression.Literal(false);
+
+          if (authentication["method"] === "digest") {
+            const expected = auth.digest(
+              username.toString(),
+              REALM,
+              password.toString(),
+              authentication["nonce"] ?? "",
+              "POST",
+              authentication["uri"] ?? "",
+              authentication["qop"],
+              body,
+              authentication["cnonce"],
+              authentication["nc"],
+            );
+            return new Expression.Literal(
+              expected === authentication["response"],
+            );
+          }
         }
       }
-      return e;
+      return new Expression.Literal(false);
     },
   );
 
