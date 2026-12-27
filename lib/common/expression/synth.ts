@@ -62,6 +62,11 @@ export abstract class SynthContextBase<
     return (a & 1) - (b & 1) || b - a;
   }
 
+  // Whether the minterms cover every case that's possible
+  tautology(minterms: Minterm[]): boolean {
+    return tautology([...minterms, ...this.getDcSet(minterms)]);
+  }
+
   minimize(minterms: Minterm[], dcSet: Minterm[] = []): Minterm[] {
     const canRaise = this.canRaise.bind(this);
     const canLower = this.canLower.bind(this);
@@ -938,15 +943,6 @@ function printTrue(
   return res;
 }
 
-// Whether m1 is in m2, where it's possible
-function covered(context: SynthContext, m1: Minterm[], m2: Minterm[]): boolean {
-  return tautology([
-    ...complement(m1),
-    ...m2,
-    ...context.getDcSet([...m1, ...m2]),
-  ]);
-}
-
 // TRUE, FALSE and NULL where the clause is, as trueExp OR (NULL AND nullExp)
 function synthesize(clause: Clause): Expression {
   const context = new SynthContext();
@@ -959,10 +955,13 @@ function synthesize(clause: Clause): Expression {
   // a > 1 in trueExp is NULL where a is, so trueExp can be NULL past trueMin
   const bareNotFalse = whereNotFalse(context, trueMin);
   // Where it's NULL the clause must be too, or some literals go inside IS TRUE
-  if (!covered(context, bareNotFalse, notFalseCubes)) {
+  if (!context.tautology([...complement(bareNotFalse), ...notFalseCubes])) {
     // Where the clause isn't FALSE. Never NULL (filters), it would only relax
     // into impossible cases and split up the one IS TRUE, so it's skipped.
-    const notFalseMin = covered(context, notFalseCubes, trueCubes)
+    const notFalseMin = context.tautology([
+      ...complement(notFalseCubes),
+      ...trueCubes,
+    ])
       ? []
       : context.minimize(notFalseCubes);
     wrapped = trueMin.map((cube) =>
@@ -1124,13 +1123,9 @@ export function covers(expr1: Expression, expr2: Expression): boolean {
   const synt2 = Clause.fromExpression(expr2);
 
   const context = new SynthContext();
-  const expr1Minterms = synt1.getMinterms(context, 0b100);
-  const expr2Minterms = synt2.getMinterms(context, 0b100);
-
-  return tautology([
-    ...complement(expr2Minterms),
-    ...context.getDcSet([...expr2Minterms, ...expr1Minterms]),
-    ...expr1Minterms,
+  return context.tautology([
+    ...synt2.getMinterms(context, 0b011),
+    ...synt1.getMinterms(context, 0b100),
   ]);
 }
 
@@ -1150,19 +1145,15 @@ export function areEquivalent(expr1: Expression, expr2: Expression): boolean {
   const synth2 = Clause.fromExpression(expr2);
 
   const context = new SynthContext();
-  const expr1Minterms = synth1.getMinterms(context, 0b100);
-  const expr2Minterms = synth2.getMinterms(context, 0b100);
-  const dcSet = context.getDcSet([...expr1Minterms, ...expr2Minterms]);
-
-  // Equivalent iff expr1 covers expr2 AND expr2 covers expr1
-  // expr1 covers expr2: NOT(expr2) OR expr1 is tautology
-  // expr2 covers expr1: NOT(expr1) OR expr2 is tautology
-  const notExpr1 = complement(expr1Minterms);
-  const notExpr2 = complement(expr2Minterms);
-
   return (
-    tautology([...notExpr2, ...expr1Minterms, ...dcSet]) &&
-    tautology([...notExpr1, ...expr2Minterms, ...dcSet])
+    context.tautology([
+      ...synth1.getMinterms(context, 0b011),
+      ...synth2.getMinterms(context, 0b100),
+    ]) &&
+    context.tautology([
+      ...synth2.getMinterms(context, 0b011),
+      ...synth1.getMinterms(context, 0b100),
+    ])
   );
 }
 
