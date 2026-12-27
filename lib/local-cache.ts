@@ -1,9 +1,29 @@
 import { setTimeoutPromise } from "./util.ts";
 import { get, set } from "./cache.ts";
 import { acquireLock, releaseLock } from "./lock.ts";
+import * as logger from "./logger.ts";
 
 const REFRESH = 5000;
 const EVICT_TIMEOUT = 120000;
+
+// A record that can't be used is left out rather than affecting all others
+export function forEachUsable<T extends { _id: unknown }>(
+  type: string,
+  records: T[],
+  callback: (record: T) => void,
+): void {
+  for (const record of records) {
+    try {
+      callback(record);
+    } catch (err) {
+      logger.warn({
+        message: `Ignoring invalid ${type}`,
+        id: `${record._id}`,
+        error: (err as Error).message,
+      });
+    }
+  }
+}
 
 export class LocalCache<T> {
   private nextRefresh = 1;

@@ -5,11 +5,15 @@ import { encodeTag, escapeRegExp } from "../util.ts";
 import { Fault, SessionFault, Task } from "../types.ts";
 import { collections, filesBucket, uploadsBucket } from "../db/db.ts";
 import { validateViewScript } from "../bundle-views.ts";
-import { convertOldPrecondition, optimizeProjection } from "../db/util.ts";
+import { optimizeProjection } from "../db/util.ts";
 import * as MongoTypes from "../db/types.ts";
 import Expression, { parseList, Value } from "../common/expression.ts";
 import { toMongoQuery } from "../db/synth.ts";
-import { parseArgument, serializeArgument } from "../presets.ts";
+import {
+  parseArgument,
+  parsePrecondition,
+  serializeArgument,
+} from "../presets.ts";
 
 function processDeviceProjection(
   projection: Record<string, 1>,
@@ -188,9 +192,13 @@ function flattenPreset(
       // Try parse to check expression validity
       Expression.parse(p.precondition as string);
     } catch {
-      const e = convertOldPrecondition(JSON.parse(p.precondition as string));
-      const isAlways = e instanceof Expression.Literal && e.value;
-      p.precondition = isAlways ? "" : e.toString();
+      try {
+        const e = parsePrecondition(p.precondition as string);
+        const isAlways = e instanceof Expression.Literal && e.value;
+        p.precondition = isAlways ? "" : e.toString();
+      } catch {
+        // Invalid, and so ignored. Shown as is for it to be corrected.
+      }
     }
   }
 
@@ -208,14 +216,19 @@ function flattenPreset(
   const provision = configurations?.[0];
   if (
     configurations?.length === 1 &&
-    provision.type === "provision" &&
+    provision?.type === "provision" &&
     provision.name &&
     provision.name.length
   ) {
     p.provision = provision.name;
-    p.provisionArgs = (provision.args ?? [])
-      .map((a) => parseArgument(a).toString())
-      .join(", ");
+    try {
+      p.provisionArgs = (provision.args ?? [])
+        .map((a) => parseArgument(a).toString())
+        .join(", ");
+    } catch {
+      // Invalid, and so ignored
+      p.provisionArgs = "";
+    }
   }
 
   delete p.configurations;

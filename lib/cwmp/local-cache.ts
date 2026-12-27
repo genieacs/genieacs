@@ -1,9 +1,6 @@
 import * as vm from "node:vm";
 import * as crypto from "node:crypto";
 import { collections } from "../db/db.ts";
-import { convertOldPrecondition } from "../db/util.ts";
-import * as logger from "../logger.ts";
-import * as scheduling from "../scheduling.ts";
 import Expression, { Value } from "../common/expression.ts";
 import {
   Preset,
@@ -12,8 +9,8 @@ import {
   Files,
   Config,
 } from "../types.ts";
-import { LocalCache } from "../local-cache.ts";
-import { parseArgument } from "../presets.ts";
+import { LocalCache, forEachUsable } from "../local-cache.ts";
+import { compilePreset } from "../presets.ts";
 
 interface Snapshot {
   presets: Preset[];
@@ -30,7 +27,7 @@ function flattenObject<T extends Record<keyof T, unknown>>(
 ): T {
   for (const k of Object.keys(src) as (keyof T & string)[]) {
     const v = src[k];
-    if (typeof v === "object" && !Array.isArray(v))
+    if (v && typeof v === "object" && !Array.isArray(v))
       flattenObject(v as T, `${prefix}${k}.`, dst);
     else (dst as Record<string, unknown>)[`${prefix}${k}`] = v;
   }
@@ -66,150 +63,26 @@ async function fetchPresets(): Promise<[string, Preset[]]> {
     else return a["weight"] - b["weight"];
   });
 
-  const presets = [] as Preset[];
-  for (const preset of res) {
-    let schedule: { md5: string; duration: number; schedule: any } | undefined =
-      undefined;
-    if (preset["schedule"]) {
-      const parts = preset["schedule"].trim().split(/\s+/);
-      schedule = {
-        md5: crypto.createHash("md5").update(preset["schedule"]).digest("hex"),
-        duration: 0,
-        schedule: null,
-      };
-
-      try {
-        schedule.duration = +parts.shift()! * 1000;
-        schedule.schedule = scheduling.parseCron(parts.join(" "));
-      } catch {
-        logger.warn({
-          message: "Invalid preset schedule",
-          preset: preset["_id"],
-          schedule: preset["schedule"],
-        });
-        schedule.schedule = false;
-      }
-    }
-
-    const events = preset["events"] || {};
-    let precondition: Expression = new Expression.Literal(true);
-    if (preset["precondition"]) {
-      try {
-        precondition = Expression.parse(preset["precondition"]);
-      } catch {
-        precondition = convertOldPrecondition(
-          JSON.parse(preset["precondition"]),
-        );
-      }
-
-      // Simplify expression
-      precondition = precondition.evaluate((e) => e);
-    }
-
-    const _provisions: Preset["provisions"] = [];
-
-    // Generate provisions from the old configuration format
-    for (const c of preset.configurations) {
-      switch (c.type) {
-        case "age":
-          _provisions.push([
-            "refresh",
-            new Expression.Literal(c.name),
-            new Expression.Literal(+c.age),
-          ]);
-          break;
-
-        case "value":
-          _provisions.push([
-            "value",
-            new Expression.Literal(c.name),
-            new Expression.Literal(c.value),
-          ]);
-          break;
-
-        case "add_tag":
-          _provisions.push([
-            "tag",
-            new Expression.Literal(c.tag),
-            new Expression.Literal(true),
-          ]);
-          break;
-
-        case "delete_tag":
-          _provisions.push([
-            "tag",
-            new Expression.Literal(c.tag),
-            new Expression.Literal(false),
-          ]);
-          break;
-
-        case "provision":
-          _provisions.push([c.name, ...(c.args || []).map(parseArgument)]);
-          break;
-
-        case "add_object":
-          for (const obj of objects) {
-            if (obj["_id"] === c.object) {
-              const alias = obj["_keys"]!.map(
-                (k: string) => `${k}:${JSON.stringify(obj[k])}`,
-              ).join(",");
-              const p = `${c.name}.[${alias}]`;
-              _provisions.push([
-                "instances",
-                new Expression.Literal(p),
-                new Expression.Literal(1),
-              ]);
-
-              for (const k in obj) {
-                if (!k.startsWith("_") && !(obj["_keys"]!.indexOf(k) !== -1))
-                  _provisions.push([
-                    "value",
-                    new Expression.Literal(`${p}.${k}`),
-                    new Expression.Literal(obj[k] as Value),
-                  ]);
-              }
-            }
-          }
-
-          break;
-
-        case "delete_object":
-          for (const obj of objects) {
-            if (obj["_id"] === c.object) {
-              const alias = obj["_keys"]!.map(
-                (k: string) => `${k}:${JSON.stringify(obj[k])}`,
-              ).join(",");
-              const p = `${c.name}.[${alias}]`;
-              _provisions.push([
-                "instances",
-                new Expression.Literal(p),
-                new Expression.Literal(0),
-              ]);
-            }
-          }
-
-          break;
-
-        default: {
-          const exhaustiveCheck: never = c;
-          throw new Error(
-            `Unknown configuration type ${exhaustiveCheck["type"]}`,
-          );
-        }
-      }
-    }
-
-    presets.push({
-      name: preset["_id"],
-      channel: (preset["channel"] as string) || "default",
-      schedule: schedule,
-      events: events,
-      precondition: precondition,
-      provisions: _provisions,
-    });
-  }
+  const presets: Preset[] = [];
+  forEachUsable("preset", res, (preset) => {
+    presets.push(compilePreset(preset, objects));
+  });
 
   return [h, presets];
+}
+
+function compileScript(record: { _id: string; script: string }): {
+  md5: string;
+  script: vm.Script;
+} {
+  const { _id, script } = record;
+  return {
+    md5: crypto.createHash("md5").update(script).digest("hex"),
+    script: new vm.Script(`"use strict";(function(){\n${script}\n})();`, {
+      filename: _id,
+      lineOffset: -1,
+    }),
+  };
 }
 
 async function fetchProvisions(): Promise<[string, Provisions]> {
@@ -218,15 +91,9 @@ async function fetchProvisions(): Promise<[string, Provisions]> {
   const h = crypto.createHash("md5").update(JSON.stringify(res)).digest("hex");
 
   const provisions: Provisions = {};
-  for (const r of res) {
-    provisions[r._id] = {
-      md5: crypto.createHash("md5").update(r.script).digest("hex"),
-      script: new vm.Script(`"use strict";(function(){\n${r.script}\n})();`, {
-        filename: r._id,
-        lineOffset: -1,
-      }),
-    };
-  }
+  forEachUsable("provision", res, (r) => {
+    provisions[r._id] = compileScript(r);
+  });
 
   return [h, provisions];
 }
@@ -237,15 +104,9 @@ async function fetchVirtualParameters(): Promise<[string, VirtualParameters]> {
   const h = crypto.createHash("md5").update(JSON.stringify(res)).digest("hex");
 
   const virtualParameters: VirtualParameters = {};
-  for (const r of res) {
-    virtualParameters[r._id] = {
-      md5: crypto.createHash("md5").update(r.script).digest("hex"),
-      script: new vm.Script(`"use strict";(function(){\n${r.script}\n})();`, {
-        filename: r._id,
-        lineOffset: -1,
-      }),
-    };
-  }
+  forEachUsable("virtual parameter", res, (r) => {
+    virtualParameters[r._id] = compileScript(r);
+  });
 
   return [h, virtualParameters];
 }
@@ -271,10 +132,15 @@ async function fetchConfig(): Promise<[string, Config]> {
 
   const _config: Config = {};
 
-  for (const c of conf) {
+  forEachUsable("config", conf, (c) => {
+    // These aren't necessarily expressions
+    if (c._id.startsWith("ui.")) return;
+    // Defaults apply if it's invalid, except that devices aren't let in as if
+    // cwmp.auth wasn't set
+    _config[c._id] = new Expression.Literal(null);
     // Evaluate expressions to simplify them
     _config[c._id] = Expression.parse(c.value).evaluate((e) => e);
-  }
+  });
 
   return [h, _config];
 }
