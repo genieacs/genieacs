@@ -7,7 +7,7 @@ import {
   parseLikePattern,
 } from "../common/expression/parser.ts";
 import Expression, { Value } from "../common/expression.ts";
-import { decodeTag } from "../util.ts";
+import { decodeTag, encodeTag } from "../util.ts";
 import {
   SynthContextBase,
   likeDisjoint,
@@ -59,6 +59,14 @@ const MAX_DATE = 8.64e15;
 // Each one doubles the queries
 const MAX_MIXED_SORT_FIELDS = 4;
 
+// The tag that a parameter is for, or null if it isn't named as a tag would be
+function getTag(param: string): string | null {
+  if (!param.startsWith("Tags.")) return null;
+  const name = param.slice("Tags.".length);
+  const tag = decodeTag(name);
+  return encodeTag(tag) === name ? tag : null;
+}
+
 function getParam(exp: Expression, collection: string): string {
   if (exp instanceof Expression.Cast) {
     const p = getParam(exp.operand, collection);
@@ -80,7 +88,7 @@ function getParam(exp: Expression, collection: string): string {
     else if (p === "Events.0_BOOTSTRAP") return "_lastBootstrap";
     else if (p === "Events.1_BOOT") return "_lastBoot";
     // Tags are in _tags, which getTagMinterms() queries
-    else if (p.startsWith("Tags.")) throw new Error("Invalid query expression");
+    else if (getTag(p) != null) throw new Error("Invalid query expression");
     else if (!p.endsWith("._value")) return `${p}._value`;
   }
 
@@ -652,9 +660,9 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
     const values = [true, null].map((v) =>
       exp.evaluate((e) => {
         if (!(e instanceof Expression.Parameter)) return e;
-        const p = e.path.toString();
-        if (!p.startsWith("Tags.")) return e;
-        tags.add(p);
+        const tag = getTag(e.path.toString());
+        if (tag == null) return e;
+        tags.add(tag);
         return new Expression.Literal(v);
       }),
     );
@@ -665,9 +673,7 @@ class MongoSynthContext extends SynthContextBase<Clause, MongoClause> {
     });
     if (inTags == null || notInTags == null) return null;
     const [tag] = tags;
-    const c = this.getVar(
-      new MongoClauseArray("_tags", decodeTag(tag.slice(5))),
-    );
+    const c = this.getVar(new MongoClauseArray("_tags", tag));
     if (inTags && notInTags) return [[]];
     if (inTags) return [[trueLit(c)]];
     if (notInTags) return [[falseLit(c)]];
@@ -968,8 +974,11 @@ export function toSortedQueries(
     const types = getTypes(field, resource);
     return types.includes("date") && types.length > 1;
   });
-  const tagFields = Object.keys(sort).filter((f) => f.startsWith("Tags."));
-  if (mixedFields.length + tagFields.length > MAX_MIXED_SORT_FIELDS) {
+  const tags = Object.keys(sort).flatMap((field) => {
+    const tag = getTag(field.replace(/\._value$/, ""));
+    return tag == null ? [] : [{ field, tag }];
+  });
+  if (mixedFields.length + tags.length > MAX_MIXED_SORT_FIELDS) {
     throw new Error(
       `Cannot sort by more than ${MAX_MIXED_SORT_FIELDS} parameters`,
     );
@@ -999,8 +1008,7 @@ export function toSortedQueries(
       },
     ]);
   };
-  const splitByTag = (field: string): void => {
-    const tag = decodeTag(field.slice("Tags.".length, -"._value".length));
+  const splitByTag = ({ field, tag }: { field: string; tag: string }): void => {
     const v = context.getVar(new MongoClauseArray("_tags", tag));
     queries = queries.flatMap((q) =>
       [null, true].map((value) => {
@@ -1014,7 +1022,7 @@ export function toSortedQueries(
     );
   };
 
-  if (filterFields.has("_tags")) tagFields.forEach(splitByTag);
+  if (filterFields.has("_tags")) tags.forEach(splitByTag);
   for (const field of mixedFields)
     if (filterFields.has(field)) split(new MongoClauseType(field, "date"));
   queries = queries
@@ -1024,7 +1032,7 @@ export function toSortedQueries(
   for (const field of mixedFields)
     if (!filterFields.has(field))
       split(new MongoClauseCompare(field, "$gte", -MAX_DATE, "date"));
-  if (!filterFields.has("_tags")) tagFields.forEach(splitByTag);
+  if (!filterFields.has("_tags")) tags.forEach(splitByTag);
 
   return queries.map(({ minterms: m, ...q }) => ({
     ...q,

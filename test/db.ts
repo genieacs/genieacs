@@ -589,6 +589,18 @@ void test("toSortedQueries queries devices with and without a tag separately", (
         },
       ],
     ],
+    // Named wrongly for the tag "a.b", so no device has it
+    [
+      "Tags.a.b IS NULL",
+      { "Tags.a.b._value": 1 },
+      [
+        {
+          filter: { "Tags.a.b._value": { $eq: null } },
+          start: null,
+          constants: {},
+        },
+      ],
+    ],
   ];
   for (const [filter, sort, expected] of cases) {
     assert.deepStrictEqual(
