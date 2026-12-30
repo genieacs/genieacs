@@ -5,7 +5,7 @@ import { pageSize as PAGE_SIZE, index as indexConfig } from "./config.ts";
 import { createFilter } from "./filter-component.ts";
 import { createIndexTable } from "./index-table-component.ts";
 import {
-  pagedFetch,
+  fetch as reactiveFetch,
   count as reactiveCount,
   invalidate,
 } from "./reactive-store.ts";
@@ -262,7 +262,7 @@ export function createPage(attrs: Attrs): HTMLElement {
   // Reactive data signals — the device list is limit-bounded so only the
   // visible page is ever fetched
   const devsQuery = (): { value: unknown[]; loading: boolean } =>
-    pagedFetch("devices", filter, { sort, limit: showCount.get() });
+    reactiveFetch("devices", filter, { sort, limit: showCount.get() }).get();
   const countQuery = reactiveCount("devices", filter);
 
   const downloadUrl = getDownloadUrl(filter, attributes);

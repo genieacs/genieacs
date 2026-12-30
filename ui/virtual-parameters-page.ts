@@ -3,7 +3,7 @@ import { pageSize as PAGE_SIZE } from "./config.ts";
 import { createFilter } from "./filter-component.ts";
 import { createIndexTable } from "./index-table-component.ts";
 import {
-  pagedFetch,
+  fetch as reactiveFetch,
   count as reactiveCount,
   invalidate,
 } from "./reactive-store.ts";
@@ -154,10 +154,10 @@ export function createPage(attrs: Attrs): HTMLElement {
 
   // Reactive data signals
   const virtualParametersQuery = (): { value: unknown[]; loading: boolean } =>
-    pagedFetch("virtualParameters", filter, {
+    reactiveFetch("virtualParameters", filter, {
       sort,
       limit: showCount.get(),
-    });
+    }).get();
   const countQuery = reactiveCount("virtualParameters", filter);
 
   const downloadUrl = getDownloadUrl(filter);

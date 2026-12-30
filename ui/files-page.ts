@@ -3,7 +3,7 @@ import { pageSize as PAGE_SIZE } from "./config.ts";
 import { createFilter } from "./filter-component.ts";
 import { createIndexTable } from "./index-table-component.ts";
 import {
-  pagedFetch,
+  fetch as reactiveFetch,
   count as reactiveCount,
   invalidate,
 } from "./reactive-store.ts";
@@ -119,7 +119,7 @@ export function createPage(attrs: Attrs): HTMLElement {
   // Reactive data signals — the file list is limit-bounded so only the
   // visible page is ever fetched
   const filesQuery = (): { value: unknown[]; loading: boolean } =>
-    pagedFetch("files", filter, { sort, limit: showCount.get() });
+    reactiveFetch("files", filter, { sort, limit: showCount.get() }).get();
   const countQuery = reactiveCount("files", filter);
 
   const downloadUrl = getDownloadUrl(filter);

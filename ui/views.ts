@@ -8,7 +8,7 @@ import {
   setInterval as _setInterval,
 } from "./signals.ts";
 import views from "views-bundle";
-import { count, pagedFetch, invalidate, sameRefs } from "./reactive-store.ts";
+import { count, fetch as reactiveFetch, invalidate } from "./reactive-store.ts";
 import { getClockSkew } from "./skewed-date.ts";
 import Expression from "../lib/common/expression.ts";
 import * as taskQueue from "./task-queue.ts";
@@ -111,34 +111,21 @@ function doFetch(node: SignalizedViewNode): ViewElement {
       | undefined;
 
     const localFreshness = arg.freshness ? arg.freshness - getClockSkew() : 0;
-    const filter = Expression.parse(arg.filter);
+    const querySignal = reactiveFetch(
+      arg.resource,
+      Expression.parse(arg.filter),
+      { sort: arg.sort, limit: arg.limit, freshness: localFreshness },
+    );
 
     // Results are published unconditionally, provisional rows included: the
     // store keeps query.value displayable at all times (adopted rows during
-    // revalidation, the covered prefix during a bookmark probe), and a newly
+    // revalidation, the rows loaded so far while a page loads), and a newly
     // created view has no previous result to keep showing — gating on
-    // loading would leave it blank despite a populated cache. pagedFetch
-    // mints a new array per call, so the equals hook pins the published
-    // identity while the rows are unchanged; res only notifies its
-    // dependents on actual row changes.
-    const value = new ComputedSignal<unknown[]>(
-      () =>
-        pagedFetch(arg.resource, filter, {
-          sort: arg.sort,
-          limit: arg.limit,
-          freshness: localFreshness,
-        }).value,
-      { equals: sameRefs },
-    );
-
+    // loading would leave it blank despite a populated cache.
     const sig = new ComputedSignal((): null => {
-      const query = pagedFetch(arg.resource, filter, {
-        sort: arg.sort,
-        limit: arg.limit,
-        freshness: localFreshness,
-      });
+      const query = querySignal.get();
       if (loading) loading.set(query.loading);
-      if (res) res.set(value.get());
+      if (res) res.set(query.value);
       return null;
     });
     return sig;

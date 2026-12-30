@@ -12,13 +12,10 @@ import {
 import {
   fetch as reactiveStoreFetch,
   count as reactiveStoreCount,
-  createBookmark as reactiveStoreCreateBookmark,
-  pagedFetch,
   invalidate,
   evaluateExpression,
   resetRetryState,
   QuerySignal,
-  Bookmark,
 } from "../ui/reactive-store.ts";
 import {
   toBookmark,
@@ -419,11 +416,10 @@ void test("count() returns same signal for same query", () => {
 });
 
 // =============================================================================
-// createBookmark() / pagedFetch() Tests
+// Pages: fetch() with a limit
 // =============================================================================
 
-// A mock GET handler that honors filter, sort, skip and limit query params —
-// createBookmark's coverage-anchored probes depend on all four.
+// A mock GET handler that honors filter, sort, skip and limit query params
 function mockQueryHandler(
   urlPattern: string,
   data: unknown[],
@@ -476,65 +472,25 @@ function matchingRows(data: unknown[], filterStr: string): unknown[] {
   );
 }
 
-void test("createBookmark() probes the remainder and bounds the first `limit` records", async () => {
-  mockClearHandlers();
-  clearStores();
-
-  const testData = Array.from({ length: 12 }, (_, i) => ({
-    _id: `preset-${String(i + 1).padStart(2, "0")}`,
-  }));
-  mockRegisterHandler(mockQueryHandler("api/presets/", testData));
-
-  const filter: Expression = new Expression.Literal(true);
-  const sort = { _id: 1 };
-  const signal = reactiveStoreCreateBookmark("presets", filter, sort, 5);
-
-  assert.ok(signal instanceof QuerySignal);
-
-  await new Promise((resolve) => setTimeout(resolve, 50));
-
-  const state = signal.get();
-  assert.strictEqual(state.loading, false);
-  assert.ok(state.value instanceof Bookmark);
-  assert.ok(state.timestamp > 0);
-
-  // With no coverage the probe targets the whole filter at skip = limit − 1
-  const log = mockGetRequestLog();
-  assert.strictEqual(log.length, 1);
-  const params = getRequestParams(log[0].url);
-  assert.strictEqual(params["filter"], "TRUE");
-  assert.strictEqual(params["skip"], "4");
-  assert.strictEqual(params["limit"], "1");
-  assert.strictEqual(params["projection"], "_id");
-
-  // The bookmark must bound exactly the first 5 records
-  const bounded = state.value!.applySkip(filter);
-  assert.deepStrictEqual(
-    matchingRows(testData, bounded.toString()),
-    testData.slice(0, 5),
-  );
-});
-
-void test("createBookmark() returns null when limit exceeds result count", async () => {
+void test("a page holds every row when there are fewer than its limit", async () => {
   mockClearHandlers();
   clearStores();
 
   const testData = [{ _id: "preset-1" }, { _id: "preset-2" }];
   mockRegisterHandler(mockQueryHandler("api/presets/", testData));
 
-  const filter: Expression = new Expression.Literal(true);
-  const sort = { _id: 1 };
-  const signal = reactiveStoreCreateBookmark("presets", filter, sort, 1000);
+  const page = reactiveStoreFetch("presets", new Expression.Literal(true), {
+    limit: 1000,
+  });
+  assert.strictEqual(page.get().loading, true);
 
   await new Promise((resolve) => setTimeout(resolve, 50));
-
-  const state = signal.get();
-  assert.strictEqual(state.loading, false);
-  assert.strictEqual(state.value, null);
-  assert.ok(state.timestamp > 0, "resolved null must not look unresolved");
+  assert.strictEqual(page.get().loading, false);
+  assert.deepStrictEqual(page.get().value, testData);
+  assert.strictEqual(mockGetRequestLog().length, 1);
 });
 
-void test("createBookmark() resolves synchronously without requests when limit records are cached", async () => {
+void test("a page whose rows are cached makes no request", async () => {
   mockClearHandlers();
   clearStores();
 
@@ -545,80 +501,24 @@ void test("createBookmark() resolves synchronously without requests when limit r
 
   // Cover the whole filter so all 8 objects are cached and fresh
   const filter: Expression = new Expression.Literal(true);
-  reactiveStoreFetch("faults", filter);
+  const all = reactiveStoreFetch("faults", filter);
   await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.strictEqual(all.get().loading, false);
 
   mockClearRequestLog();
 
-  // m = 8 ≥ limit = 5 → bound by the 5th cached match, zero requests,
-  // resolved synchronously (no await needed)
-  const sort = { _id: 1 };
-  const signal = reactiveStoreCreateBookmark("faults", filter, sort, 5);
+  const short = reactiveStoreFetch("faults", filter, { limit: 5 }).get();
+  assert.strictEqual(short.loading, false);
+  assert.deepStrictEqual(short.value, testData.slice(0, 5));
 
-  const state = signal.get();
-  assert.strictEqual(state.loading, false);
-  assert.ok(state.value instanceof Bookmark);
-  assert.strictEqual(mockGetRequestLog().length, 0);
-
-  const bounded = state.value!.applySkip(filter);
-  assert.deepStrictEqual(
-    matchingRows(testData, bounded.toString()),
-    testData.slice(0, 5),
-  );
-
-  // Fully covered with m = 8 < limit → null (fewer than limit records
-  // exist), still synchronous and request-free
-  const signal2 = reactiveStoreCreateBookmark("faults", filter, sort, 20);
-  const state2 = signal2.get();
-  assert.strictEqual(state2.loading, false);
-  assert.strictEqual(state2.value, null);
-  assert.ok(state2.timestamp > 0);
+  // Fewer than 20 exist, and all of them are cached
+  const long = reactiveStoreFetch("faults", filter, { limit: 20 }).get();
+  assert.strictEqual(long.loading, false);
+  assert.deepStrictEqual(long.value, testData);
   assert.strictEqual(mockGetRequestLog().length, 0);
 });
 
-void test("Bookmark.applySkip() and applyLimit() modify filter correctly", async () => {
-  mockClearHandlers();
-  clearStores();
-
-  const testData = Array.from({ length: 12 }, (_, i) => ({
-    _id: `preset-${String(i + 1).padStart(2, "0")}`,
-    active: true,
-  }));
-  mockRegisterHandler(mockQueryHandler("api/presets/", testData));
-
-  const filter: Expression = Expression.parse("active = true");
-  const sort = { _id: 1 };
-  const signal = reactiveStoreCreateBookmark("presets", filter, sort, 10);
-
-  await new Promise((resolve) => setTimeout(resolve, 50));
-
-  const state = signal.get();
-  assert.ok(state.value instanceof Bookmark);
-
-  const skipFilter = state.value!.applySkip(filter);
-  assert.ok(
-    skipFilter instanceof Expression,
-    "skipFilter should be an Expression",
-  );
-  // applySkip returns AND(filter, bookmarkCondition)
-  assert.ok(
-    skipFilter instanceof Expression.Binary && skipFilter.operator === "AND",
-    "skipFilter should be an AND expression",
-  );
-
-  const limitFilter = state.value!.applyLimit(filter);
-  assert.ok(
-    limitFilter instanceof Expression,
-    "limitFilter should be an Expression",
-  );
-  // applyLimit returns AND(filter, NOT(bookmarkCondition))
-  assert.ok(
-    limitFilter instanceof Expression.Binary && limitFilter.operator === "AND",
-    "limitFilter should be an AND expression",
-  );
-});
-
-void test('pagedFetch() "show more" probes the remainder and fetches only the new chunk', async () => {
+void test('"Show more" requests only the new chunk', async () => {
   mockClearHandlers();
   clearStores();
 
@@ -635,153 +535,108 @@ void test('pagedFetch() "show more" probes the remainder and fetches only the ne
     );
 
   // --- Page 1: limit 10 ---
-  // pagedFetch is a snapshot; re-call it after each resolution step the way
-  // a reactive computation would re-run.
-  const q1 = pagedFetch("devices", filter, { limit: 10 });
-  assert.deepStrictEqual(q1, { value: [], loading: true });
+  const page1 = reactiveStoreFetch("devices", filter, { limit: 10 });
+  assert.strictEqual(page1.get().loading, true);
+  assert.deepStrictEqual(page1.get().value, []);
 
   await new Promise((resolve) => setTimeout(resolve, 50));
-  const q2 = pagedFetch("devices", filter, { limit: 10 });
-  assert.strictEqual(q2.loading, true, "bounded fetch should be in flight");
+  assert.strictEqual(page1.get().loading, false);
+  assert.deepStrictEqual(ids(page1.get().value), ids(testData.slice(0, 10)));
 
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  const q3 = pagedFetch("devices", filter, { limit: 10 });
-  assert.strictEqual(q3.loading, false);
-  assert.deepStrictEqual(ids(q3.value), ids(testData.slice(0, 10)));
-
-  // Two requests: the probe (skip=9, limit=1) and the bounded chunk fetch
   const log1 = mockGetRequestLog();
-  assert.strictEqual(log1.length, 2);
-  const probe1 = getRequestParams(log1[0].url);
-  assert.strictEqual(probe1["skip"], "9");
-  assert.strictEqual(probe1["limit"], "1");
-  assert.strictEqual(probe1["filter"], "TRUE");
-  const chunk1 = getRequestParams(log1[1].url);
-  assert.strictEqual(chunk1["limit"], undefined);
-  assert.deepStrictEqual(
-    ids(matchingRows(testData, chunk1["filter"])),
-    ids(testData.slice(0, 10)),
-    "chunk fetch must cover exactly the first 10 records",
-  );
+  assert.strictEqual(log1.length, 1);
+  const chunk1 = getRequestParams(log1[0].url);
+  assert.strictEqual(chunk1["filter"], "TRUE");
+  assert.strictEqual(chunk1["limit"], "10");
+  assert.strictEqual(chunk1["sort"], '{"DeviceID.ID":1}');
 
   mockClearRequestLog();
 
   // --- "Show more": limit 20 ---
-  // While the new bookmark probe is in flight, the cached covered prefix
+  // While the request is in flight, the cached covered prefix
   // (the 10 records already on screen) is served — no blank flash
-  const p1 = pagedFetch("devices", filter, { limit: 20 });
-  assert.strictEqual(p1.loading, true);
-  assert.deepStrictEqual(ids(p1.value), ids(testData.slice(0, 10)));
+  const page2 = reactiveStoreFetch("devices", filter, { limit: 20 });
+  assert.strictEqual(page2.get().loading, true);
+  assert.deepStrictEqual(ids(page2.get().value), ids(testData.slice(0, 10)));
 
   await new Promise((resolve) => setTimeout(resolve, 50));
-  pagedFetch("devices", filter, { limit: 20 });
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  const p3 = pagedFetch("devices", filter, { limit: 20 });
-  assert.strictEqual(p3.loading, false);
-  assert.deepStrictEqual(ids(p3.value), ids(testData.slice(0, 20)));
+  assert.strictEqual(page2.get().loading, false);
+  assert.deepStrictEqual(ids(page2.get().value), ids(testData.slice(0, 20)));
 
+  // Asks for the 10 records after the cached ones — none is re-fetched
   const log2 = mockGetRequestLog();
-  assert.strictEqual(log2.length, 2);
-
-  // The probe is coverage-anchored: it targets the remainder (everything
-  // after the 10 cached records) at skip = 20 − 10 − 1 = 9, not skip 19
-  const probe2 = getRequestParams(log2[0].url);
-  assert.strictEqual(probe2["skip"], "9");
-  assert.strictEqual(probe2["limit"], "1");
-  assert.deepStrictEqual(
-    ids(matchingRows(testData, probe2["filter"])),
-    ids(testData.slice(10)),
-    "probe must exclude the covered region",
-  );
-
-  // The chunk fetch covers only (bm10, bm20] — no covered row re-fetched
-  const chunk2 = getRequestParams(log2[1].url);
+  assert.strictEqual(log2.length, 1);
+  const chunk2 = getRequestParams(log2[0].url);
+  assert.strictEqual(chunk2["limit"], "10");
   assert.deepStrictEqual(
     ids(matchingRows(testData, chunk2["filter"])),
-    ids(testData.slice(10, 20)),
-    "chunk fetch must cover exactly records 11–20",
+    ids(testData.slice(10)),
+    "request must exclude the covered region",
   );
 });
 
-void test("invalidate() while a bookmark probe is in flight does not double-fire", async () => {
+void test("a page filtered by a list of IDs loads more rows", async () => {
   mockClearHandlers();
   clearStores();
 
-  const testData = Array.from({ length: 12 }, (_, i) => ({
-    _id: `file-${String(i + 1).padStart(2, "0")}`,
+  const resource = "files";
+  const data = Array.from({ length: 20 }, (_, i) => ({
+    _id: `f-${i}`,
+    a: i % 4 ? (i * 7) % 20 : null,
   }));
-  mockRegisterHandler(mockQueryHandler("api/files/", testData, 100));
+  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, data));
 
-  const filter: Expression = new Expression.Literal(true);
-  const sort = { _id: 1 };
-  const signal = reactiveStoreCreateBookmark("files", filter, sort, 5);
-  assert.strictEqual(signal.get().loading, true);
+  const filter = Expression.parse(
+    data.map(({ _id }) => `_id = '${_id}'`).join(" OR "),
+  );
+  for (const limit of [4, 8, 12]) {
+    const page = reactiveStoreFetch(resource, filter, {
+      sort: { a: 1 },
+      limit,
+    });
+    page.get();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.strictEqual(page.get().loading, false);
+    assert.strictEqual(page.get().value.length, limit);
+  }
 
-  // Invalidate mid-probe: the !state.loading guard must skip re-triggering
+  const other = reactiveStoreFetch(resource, Expression.parse("a = 7"));
+  other.get();
   await new Promise((resolve) => setTimeout(resolve, 20));
-  const invalidationTime = Date.now();
-  invalidate(invalidationTime);
-
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  const state = signal.get();
-  assert.strictEqual(state.loading, false);
-  assert.ok(state.value instanceof Bookmark);
-  assert.strictEqual(mockGetRequestLog().length, 1, "must not double-fire");
-
-  // The probe predates the invalidation, so the result resolved stale —
-  // the next demand at that freshness re-probes
-  assert.ok(state.timestamp < invalidationTime);
-  const signal2 = reactiveStoreCreateBookmark("files", filter, sort, 5, {
-    freshness: invalidationTime,
-  });
-  assert.strictEqual(signal2, signal);
-  assert.strictEqual(signal2.get().loading, true);
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  assert.strictEqual(signal2.get().loading, false);
-  assert.strictEqual(mockGetRequestLog().length, 2);
+  assert.deepStrictEqual(other.get().value, [data[1]]);
 });
 
-void test("pagedFetch() never falls through to an unbounded fetch while the probe is pending", async () => {
+void test("invalidate() while a page's request is in flight repeats it", async () => {
   mockClearHandlers();
   clearStores();
 
-  const testData = Array.from({ length: 12 }, (_, i) => ({
-    _id: `provision-${String(i + 1).padStart(2, "0")}`,
-  }));
-  mockRegisterHandler(mockQueryHandler("api/provisions/", testData, 100));
+  const resource = "files";
+  const before = [{ _id: "file-1" }, { _id: "file-2" }];
+  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, before, 50));
 
-  const filter: Expression = new Expression.Literal(true);
+  const page = reactiveStoreFetch(resource, new Expression.Literal(true), {
+    limit: 2,
+  });
 
-  const q1 = pagedFetch("provisions", filter, { limit: 5 });
-  assert.deepStrictEqual(q1, { value: [], loading: true });
-  const q2 = pagedFetch("provisions", filter, { limit: 5 });
-  assert.deepStrictEqual(q2, { value: [], loading: true });
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  mockClearHandlers();
+  const after = [{ _id: "file-2" }, { _id: "file-3" }];
+  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, after, 100));
+  invalidate(Date.now());
+  assert.strictEqual(mockGetRequestLog().length, 1);
 
-  // Only the probe may have been issued — nothing unbounded
-  let log = mockGetRequestLog();
-  assert.strictEqual(log.length, 1);
-  assert.strictEqual(getRequestParams(log[0].url)["limit"], "1");
+  // The first response predates the invalidation, so it must not be used
+  await new Promise((resolve) => setTimeout(resolve, 60));
+  assert.strictEqual(page.get().loading, true);
+  assert.deepStrictEqual(page.get().value, []);
 
-  await new Promise((resolve) => setTimeout(resolve, 150));
-  pagedFetch("provisions", filter, { limit: 5 });
-  await new Promise((resolve) => setTimeout(resolve, 150));
-
-  const q3 = pagedFetch("provisions", filter, { limit: 5 });
-  assert.strictEqual(q3.loading, false);
-  assert.strictEqual(q3.value.length, 5);
-
-  // Every data request (the non-probe) was bounded by the bookmark
-  log = mockGetRequestLog();
-  assert.strictEqual(log.length, 2);
-  const chunk = getRequestParams(log[1].url);
-  assert.strictEqual(
-    matchingRows(testData, chunk["filter"]).length,
-    5,
-    "data fetch must be bounded to the first 5 records",
-  );
+  await new Promise((resolve) => setTimeout(resolve, 80));
+  assert.strictEqual(page.get().loading, false);
+  assert.deepStrictEqual(page.get().value, after);
+  assert.strictEqual(mockGetRequestLog().length, 1);
 });
 
-void test("pagedFetch() serves only the sort-contiguous covered prefix while the probe is pending", async () => {
+void test("a page shows only the sort-contiguous covered prefix while the page loads", async () => {
   mockClearHandlers();
   clearStores();
 
@@ -793,7 +648,7 @@ void test("pagedFetch() serves only the sort-contiguous covered prefix while the
     rows.map((r) => (r as { _id: string })._id);
 
   // Cover only a middle slice: item-3..5 get cached
-  reactiveStoreFetch(
+  const middle = reactiveStoreFetch(
     "config",
     Expression.parse('_id >= "item-3" AND _id < "item-6"'),
   );
@@ -801,54 +656,71 @@ void test("pagedFetch() serves only the sort-contiguous covered prefix while the
 
   // A paged query over the whole collection must NOT present the cached
   // middle records as its first rows — they aren't a prefix of the sort
-  // order, so the gate shows nothing until the probe resolves
+  // order, so nothing is shown until the page loads
   const filter: Expression = new Expression.Literal(true);
-  const q1 = pagedFetch("config", filter, { limit: 2 });
-  assert.deepStrictEqual(q1, { value: [], loading: true });
+  const page1 = reactiveStoreFetch("config", filter, { limit: 2 });
+  assert.strictEqual(page1.get().loading, true);
+  assert.deepStrictEqual(page1.get().value, []);
 
   await new Promise((resolve) => setTimeout(resolve, 50));
-  pagedFetch("config", filter, { limit: 2 });
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  const q2 = pagedFetch("config", filter, { limit: 2 });
-  assert.strictEqual(q2.loading, false);
-  assert.deepStrictEqual(itemIds(q2.value), ["item-0", "item-1"]);
+  assert.strictEqual(page1.get().loading, false);
+  assert.deepStrictEqual(itemIds(page1.get().value), ["item-0", "item-1"]);
 
   mockClearRequestLog();
 
   // "Show more": the contiguous prefix is item-0..1; the cached middle
-  // slice still isn't part of it (item-2 is uncovered), so the gate
-  // serves exactly the records already on screen
-  const q3 = pagedFetch("config", filter, { limit: 4 });
-  assert.strictEqual(q3.loading, true);
-  assert.deepStrictEqual(itemIds(q3.value), ["item-0", "item-1"]);
+  // slice still isn't part of it (item-2 is uncovered), so only the
+  // records already on screen are shown
+  const page2 = reactiveStoreFetch("config", filter, { limit: 4 });
+  assert.strictEqual(page2.get().loading, true);
+  assert.deepStrictEqual(itemIds(page2.get().value), ["item-0", "item-1"]);
 
   await new Promise((resolve) => setTimeout(resolve, 50));
-  pagedFetch("config", filter, { limit: 4 });
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  const q4 = pagedFetch("config", filter, { limit: 4 });
-  assert.strictEqual(q4.loading, false);
-  assert.deepStrictEqual(itemIds(q4.value), [
+  assert.strictEqual(page2.get().loading, false);
+  assert.deepStrictEqual(itemIds(page2.get().value), [
     "item-0",
     "item-1",
     "item-2",
     "item-3",
   ]);
 
-  // m counted only the contiguous prefix (2 records), not the cached
-  // middle slice: the probe ran over the remainder (item-2 onward,
-  // including the covered slice — the server counts it) at
-  // skip = 4 − 2 − 1 = 1, landing exactly on item-3
+  // Only the contiguous prefix (2 records) counts, not the cached middle
+  // slice: the request starts at item-2 and includes the cached item-3
   const log = mockGetRequestLog();
-  assert.strictEqual(log.length, 2);
-  const probe = getRequestParams(log[0].url);
-  assert.strictEqual(probe["skip"], "1");
-  assert.strictEqual(probe["limit"], "1");
-  // ... while the chunk fetch requested only the uncovered gap (item-2),
-  // not the already-cached item-3
-  const chunk = getRequestParams(log[1].url);
-  assert.deepStrictEqual(itemIds(matchingRows(testData, chunk["filter"])), [
-    "item-2",
-  ]);
+  assert.strictEqual(log.length, 1);
+  const chunk = getRequestParams(log[0].url);
+  assert.strictEqual(chunk["limit"], "2");
+  assert.deepStrictEqual(
+    itemIds(matchingRows(testData, chunk["filter"])),
+    itemIds(testData.slice(2)),
+  );
+
+  void middle;
+});
+
+void test("a page doesn't count rows that another query is still loading", async () => {
+  mockClearHandlers();
+  clearStores();
+
+  const resource = "presets";
+  const data = ["a", "b", "c", "d"].map((_id) => ({ _id }));
+  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, data, 10));
+
+  const cached = reactiveStoreFetch(resource, Expression.parse("_id = 'd'"));
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.deepStrictEqual(cached.get().value, [data[3]]);
+
+  // With the other rows still loading, `d` isn't known to be one of the first
+  const filter: Expression = new Expression.Literal(true);
+  const all = reactiveStoreFetch(resource, filter);
+  const page = reactiveStoreFetch(resource, filter, { limit: 2 });
+  assert.strictEqual(page.get().loading, true);
+  assert.deepStrictEqual(page.get().value, []);
+
+  await new Promise((resolve) => setTimeout(resolve, 50));
+  assert.strictEqual(page.get().loading, false);
+  assert.deepStrictEqual(page.get().value, data.slice(0, 2));
+  assert.deepStrictEqual(all.get().value, data);
 });
 
 // =============================================================================
@@ -1508,7 +1380,7 @@ void test("overlapping regions are consolidated after pruning", async () => {
   void signalA;
 });
 
-void test("a live bookmark query pins regions through pruning", async () => {
+void test("a page pins its rows through pruning", async () => {
   mockClearHandlers();
   clearStores();
 
@@ -1516,83 +1388,36 @@ void test("a live bookmark query pins regions through pruning", async () => {
   const data = Array.from({ length: 10 }, (_, i) => ({ _id: `f-${i}` }));
   mockRegisterHandler(mockQueryHandler(`api/${resource}/`, data));
 
-  const signal = reactiveStoreFetch(resource, new Expression.Literal(true));
+  const filter: Expression = new Expression.Literal(true);
+  const page = reactiveStoreFetch(resource, filter, { limit: 5 });
   await new Promise((resolve) => setTimeout(resolve, 50));
-  assert.strictEqual(getCacheState(resource).objectCount, 10);
-
-  const bookmark = reactiveStoreCreateBookmark(
-    resource,
-    new Expression.Literal(true),
-    { _id: 1 },
-    5,
-  );
-  await new Promise((resolve) => setTimeout(resolve, 50));
-
-  signal[Symbol.dispose]();
   forcePruneCache(resource);
+  assert.strictEqual(getCacheState(resource).objectCount, 5);
 
-  // The bookmark query anchors on cached regions (and pagedFetch displays
-  // the covered prefix while a probe resolves), so it pins like a fetch
-  // query does.
-  const state = getCacheState(resource);
-  assert.strictEqual(state.regionCount, 1, "region pinned by the bookmark");
-  assert.strictEqual(state.objectCount, 10, "rows pinned by the bookmark");
-
-  void bookmark;
+  page[Symbol.dispose]();
+  assert.strictEqual(getCacheState(resource).regionCount, 0);
 });
 
-void test("a disposal during the bookmark probe window does not flush the displayed rows", async () => {
+void test("a disposal while a page loads does not flush the displayed rows", async () => {
   mockClearHandlers();
   clearStores();
 
   const resource = "presets";
   const data = Array.from({ length: 10 }, (_, i) => ({ _id: `p-${i}` }));
-  // Latency so the back-navigation's bookmark probe is still in flight when
-  // the outgoing page's signal is disposed
   mockRegisterHandler(mockQueryHandler(`api/${resource}/`, data, 30));
 
-  // List page loads, then a detail page query (covered, freshness 0) takes
-  // over; the list signal is disposed and the post-navigation invalidate
-  // carves the detail footprint and prunes the orphaned remainder, leaving
-  // only the detail region.
-  const list = reactiveStoreFetch(resource, new Expression.Literal(true));
+  // "Show more" replaces the signal of the shorter page
+  const filter: Expression = new Expression.Literal(true);
+  const short = reactiveStoreFetch(resource, filter, { limit: 4 });
   await new Promise((resolve) => setTimeout(resolve, 50));
-  const detail = reactiveStoreFetch(resource, Expression.parse('_id = "p-0"'));
-  list[Symbol.dispose]();
-  invalidate(Date.now());
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  let state = getCacheState(resource);
-  assert.strictEqual(state.regionCount, 1, "only the detail region remains");
-  assert.strictEqual(state.objectCount, 1);
+  const long = reactiveStoreFetch(resource, filter, { limit: 8 });
+  short[Symbol.dispose]();
+  assert.strictEqual(getCacheState(resource).objectCount, 4);
+  assert.deepStrictEqual(long.get().value, data.slice(0, 4));
 
-  // Back to the list: first render starts the bookmark probe (the one-row
-  // detail region cannot anchor a 10-row bookmark); no data fetch query
-  // exists until the probe resolves.
-  let page = pagedFetch(resource, new Expression.Literal(true), { limit: 10 });
-  assert.strictEqual(page.loading, true);
-
-  // The detail signal's disposal lands inside the probe window. The live
-  // bookmark query must keep the detail region pinned — it feeds the
-  // provisional display and the probe's anchoring.
-  detail[Symbol.dispose]();
-  state = getCacheState(resource);
-  assert.strictEqual(
-    state.regionCount,
-    1,
-    "region survives the mid-probe prune",
-  );
-  assert.strictEqual(state.objectCount, 1);
-
-  // Probe resolves, the data fetch issues; the cached detail row shows
-  // provisionally while the rest loads, then the page settles fresh.
   await new Promise((resolve) => setTimeout(resolve, 50));
-  page = pagedFetch(resource, new Expression.Literal(true), { limit: 10 });
-  assert.strictEqual(page.value.length, 1, "cached row shown while loading");
-  assert.strictEqual(page.loading, true);
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  page = pagedFetch(resource, new Expression.Literal(true), { limit: 10 });
-  assert.strictEqual(page.value.length, 10);
-  assert.strictEqual(page.loading, false, "settled fresh");
+  assert.strictEqual(long.get().loading, false);
+  assert.deepStrictEqual(long.get().value, data.slice(0, 8));
 });
 
 void test("invalidate() prunes a carve remainder no live query overlaps", async () => {
@@ -1628,33 +1453,99 @@ void test("invalidate() prunes a carve remainder no live query overlaps", async 
   void detail;
 });
 
-void test("disposing the last bookmark query prunes the regions it pinned", async () => {
+void test("changing the sort of a paged query drops the previous sort's rows", async () => {
   mockClearHandlers();
   clearStores();
 
   const resource = "files";
-  const data = Array.from({ length: 10 }, (_, i) => ({ _id: `f-${i}` }));
-  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, data));
+  const data = Array.from({ length: 30 }, (_, i) => ({
+    _id: `f-${i}`,
+    a: i,
+    b: (i * 7) % 30,
+  }));
+  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, data, 10));
 
-  const signal = reactiveStoreFetch(resource, new Expression.Literal(true));
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  const bookmark = reactiveStoreCreateBookmark(
-    resource,
-    new Expression.Literal(true),
-    { _id: 1 },
-    5,
+  const openPage = (
+    sort: Record<string, number>,
+  ): ComputedSignal<ReturnType<QuerySignal<unknown[]>["get"]>> =>
+    new ComputedSignal(() =>
+      reactiveStoreFetch(resource, new Expression.Literal(true), {
+        sort,
+        limit: 5,
+      }).get(),
+    );
+  const load = async (page: ReturnType<typeof openPage>): Promise<void> => {
+    while (page.get().loading)
+      await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+
+  const sortedByA = openPage({ a: 1 });
+  await load(sortedByA);
+  assert.strictEqual(getCacheState(resource).objectCount, 5);
+
+  // As when navigating: the next page is created before this one is disposed,
+  // and only then is the cache invalidated
+  const sortedByB = openPage({ b: 1 });
+  sortedByB.get();
+  sortedByA[Symbol.dispose]();
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  invalidate(Date.now());
+  await load(sortedByB);
+
+  assert.deepStrictEqual(
+    sortedByB.get().value.map((row) => (row as { b: number }).b),
+    [0, 1, 2, 3, 4],
   );
-  await new Promise((resolve) => setTimeout(resolve, 50));
-  signal[Symbol.dispose]();
-  forcePruneCache(resource);
-  assert.strictEqual(getCacheState(resource).regionCount, 1);
-
-  // The bookmark was the last pin; its disposal must prune what it pinned —
-  // a prune that ran only on fetch disposals would strand these regions.
-  bookmark[Symbol.dispose]();
   const state = getCacheState(resource);
-  assert.strictEqual(state.regionCount, 0, "store flushed");
-  assert.strictEqual(state.objectCount, 0);
+  assert.strictEqual(state.regionCount, 1);
+  assert.strictEqual(state.objectCount, 5);
+});
+
+void test("changing a page's sort drops the cached rows that nothing needs", async () => {
+  const resource = "files";
+  // The first two rows have no `b`, so they come first in both sorts
+  const data = Array.from({ length: 20 }, (_, i) => ({
+    _id: `f-${i}`,
+    a: i,
+    ...(i > 1 && { b: 20 - i }),
+  }));
+  const filter = Expression.parse(
+    data.map(({ _id }) => `_id = '${_id}'`).join(" OR "),
+  );
+
+  for (const sharesRows of [false, true]) {
+    mockClearHandlers();
+    clearStores();
+    mockRegisterHandler(mockQueryHandler(`api/${resource}/`, data));
+
+    const sortedByA = reactiveStoreFetch(resource, filter, {
+      sort: { a: 1 },
+      limit: 5,
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const other = sharesRows
+      ? reactiveStoreFetch(resource, Expression.parse("_id = 'f-3'"))
+      : null;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    mockClearRequestLog();
+
+    const sortedByB = reactiveStoreFetch(resource, filter, {
+      sort: { b: 2, a: 1 },
+      limit: 5,
+    });
+    sortedByA[Symbol.dispose]();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+
+    assert.deepStrictEqual(
+      sortedByB.get().value.map((row) => (row as { a: number }).a),
+      [0, 1, 19, 18, 17],
+    );
+    const log = mockGetRequestLog();
+    assert.strictEqual(log.length, 1);
+    assert.strictEqual(getRequestParams(log[0].url)["limit"], "3");
+    assert.strictEqual(getCacheState(resource).objectCount, sharesRows ? 6 : 5);
+    if (other) assert.deepStrictEqual(other.get().value, [data[3]]);
+  }
 });
 
 // =============================================================================
@@ -1987,15 +1878,10 @@ void test("fetch() removes deleted records from cache on refresh", async () => {
 // Coherence for signals minted after an invalidation
 // =============================================================================
 //
-// Two guarantees under test:
-//   - pagedFetch fetches the rows shown under a bookmark at a freshness
-//     floored by the bookmark's timestamp, so a freshly re-probed bookmark
-//     cannot pair with rows settled from stale pre-invalidation coverage.
-//   - invalidate() marks affected regions themselves stale, so a signal born
-//     after an invalidation cannot satisfy itself from pre-invalidation
-//     coverage even at freshness 0.
-// Staleness deliberately does NOT affect the display path (coveredPrefix),
-// preserving stale-while-revalidate.
+// invalidate() marks affected regions themselves stale, so a signal born after
+// an invalidation cannot satisfy itself from pre-invalidation coverage even at
+// freshness 0. Staleness deliberately does NOT affect what's displayed while
+// loading, preserving stale-while-revalidate.
 
 const wait = (ms: number): Promise<void> =>
   new Promise((resolve) => setTimeout(resolve, ms));
@@ -2003,77 +1889,38 @@ const wait = (ms: number): Promise<void> =>
 const rowIds = (rows: unknown[]): string[] =>
   rows.map((r) => (r as { _id: string })._id);
 
-void test("paged rows are floored by the bookmark's freshness", async () => {
-  // No invalidate() here, so only the freshness floor is under test: a
-  // bookmark resolved fresh from the server while the object cache still
-  // holds a since-deleted row. Without the floor the rows settle from that
-  // stale cache and show the deleted row.
+void test("a page demanding fresher data replaces the cached rows", async () => {
   mockClearHandlers();
   clearStores();
 
   const resource = "presets";
-  const fullData = Array.from({ length: 5 }, (_, i) => ({
-    _id: `item-${String(i + 1).padStart(2, "0")}`,
-  }));
-  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, fullData));
+  const data = Array.from({ length: 5 }, (_, i) => ({ _id: `item-${i + 1}` }));
+  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, data));
 
   const filter: Expression = new Expression.Literal(true);
-
-  // Cover the whole collection — all 5 rows cached at t0. Keep the signal
-  // alive so the region (and stale objects) survive pruning.
-  const broad = reactiveStoreFetch(resource, filter, { sort: { _id: 1 } });
+  const all = reactiveStoreFetch(resource, filter);
   await wait(50);
-  assert.strictEqual(broad.get().value.length, 5);
+  assert.strictEqual(all.get().value.length, 5);
 
-  // Server-side delete of item-02; advance the clock so any new fetch is
-  // strictly newer than the cached region.
-  await wait(10);
   mockClearHandlers();
-  const afterDelete = fullData.filter((r) => r._id !== "item-02");
+  const afterDelete = data.filter((r) => r._id !== "item-2");
   mockRegisterHandler(mockQueryHandler(`api/${resource}/`, afterDelete));
-
-  // Force a fresh bookmark via an explicit future freshness: it probes the
-  // server (post-delete) and resolves <= item-04, timestamp ~ now.
-  const future = Date.now() + 100000;
-  const bmSignal = reactiveStoreCreateBookmark(
-    resource,
-    filter,
-    { _id: 1 },
-    3,
-    { freshness: future },
-  );
-  await wait(50);
-  assert.strictEqual(bmSignal.get().loading, false);
-  assert.ok(bmSignal.get().value instanceof Bookmark);
-  // The object cache still holds the stale item-02 (bookmark probes don't
-  // write objects).
-  assert.ok(
-    getCachedObjectIds(resource).includes("item-02"),
-    "precondition: stale item-02 still cached",
-  );
-
   mockClearRequestLog();
 
-  // pagedFetch passes freshness 0; the cached fresh bookmark (timestamp ~now)
-  // must floor the data fetch so it goes to the server, not the stale cache.
-  pagedFetch(resource, filter, { limit: 3, sort: { _id: 1 } });
+  const page = reactiveStoreFetch(resource, filter, {
+    limit: 3,
+    freshness: Date.now() + 100000,
+  });
+  assert.strictEqual(page.get().loading, true);
   await wait(50);
-  const q = pagedFetch(resource, filter, { limit: 3, sort: { _id: 1 } });
-
-  assert.strictEqual(q.loading, false);
-  assert.deepStrictEqual(
-    rowIds(q.value),
-    ["item-01", "item-03", "item-04"],
-    "deleted row must not appear; rows come from the server, not stale cache",
-  );
-  const log = mockGetRequestLog();
-  assert.ok(
-    log.some((e) => !getRequestParams(e.url)["limit"]),
-    "the bounded data fetch must hit the server (not settle from cache)",
-  );
-
-  void bmSignal;
-  void broad;
+  assert.strictEqual(page.get().loading, false);
+  assert.deepStrictEqual(rowIds(page.get().value), [
+    "item-1",
+    "item-3",
+    "item-4",
+  ]);
+  assert.strictEqual(mockGetRequestLog().length, 1);
+  assert.ok(!getCachedObjectIds(resource).includes("item-2"));
 });
 
 void test("a fetch minted after invalidate() does not settle on pre-invalidation coverage", async () => {
@@ -2128,7 +1975,7 @@ void test("a fetch minted after invalidate() does not settle on pre-invalidation
   void broad;
 });
 
-void test("a paged query minted after invalidate() re-probes instead of counting stale cache", async () => {
+void test("a paged query minted after invalidate() doesn't count stale cache", async () => {
   mockClearHandlers();
   clearStores();
 
@@ -2151,24 +1998,18 @@ void test("a paged query minted after invalidate() re-probes instead of counting
   invalidate(Date.now() + 100000);
   mockClearRequestLog();
 
-  // Brand-new (filter, sort, limit) key. Without the floor the bookmark would
-  // be counted from the stale cached matches (m = 5 >= limit) and resolve with
-  // zero requests, bounding the deleted row. With it, the stale region is
-  // excluded so the bookmark must probe.
-  pagedFetch(resource, filter, { limit: 3, sort: { _id: 1 } });
+  // Counting the stale cached rows (5 >= limit) would show the deleted row
+  // without any request
+  const page = reactiveStoreFetch(resource, filter, { limit: 3 });
   assert.ok(
-    mockGetRequestLog().some((e) => getRequestParams(e.url)["limit"] === "1"),
-    "bookmark must probe rather than count stale cached matches",
+    mockGetRequestLog().some((e) => getRequestParams(e.url)["limit"] === "3"),
+    "must not count stale cached matches",
   );
 
   await wait(150);
-  pagedFetch(resource, filter, { limit: 3, sort: { _id: 1 } });
-  await wait(150);
-  const q = pagedFetch(resource, filter, { limit: 3, sort: { _id: 1 } });
-
-  assert.strictEqual(q.loading, false);
+  assert.strictEqual(page.get().loading, false);
   assert.deepStrictEqual(
-    rowIds(q.value),
+    rowIds(page.get().value),
     ["item-01", "item-03", "item-04"],
     "paged value settles on truth, deleted row excluded",
   );
@@ -2176,7 +2017,130 @@ void test("a paged query minted after invalidate() re-probes instead of counting
   void broad;
 });
 
-void test("display carve-out: covered prefix still shows stale rows after invalidate() while probing", async () => {
+void test("invalidate() refreshes a page with one request", async () => {
+  mockClearHandlers();
+  clearStores();
+
+  const resource = "permissions";
+  const data = Array.from({ length: 5 }, (_, i) => ({ _id: `item-${i + 1}` }));
+  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, data));
+
+  const page = reactiveStoreFetch(resource, new Expression.Literal(true), {
+    limit: 3,
+  });
+  await wait(50);
+  assert.deepStrictEqual(rowIds(page.get().value), [
+    "item-1",
+    "item-2",
+    "item-3",
+  ]);
+
+  mockClearHandlers();
+  const afterDelete = data.filter((r) => r._id !== "item-2");
+  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, afterDelete));
+  mockClearRequestLog();
+
+  invalidate(Date.now());
+  assert.strictEqual(page.get().loading, true);
+  await wait(50);
+  assert.strictEqual(page.get().loading, false);
+  assert.deepStrictEqual(rowIds(page.get().value), [
+    "item-1",
+    "item-3",
+    "item-4",
+  ]);
+  assert.strictEqual(mockGetRequestLog().length, 1);
+});
+
+void test("a page and a fetch of the same rows load independently", async () => {
+  mockClearHandlers();
+  clearStores();
+
+  const resource = "permissions";
+  const data = Array.from({ length: 5 }, (_, i) => ({ _id: `item-${i + 1}` }));
+  mockRegisterHandler((options) =>
+    mockQueryHandler(
+      `api/${resource}/`,
+      data,
+      options.url.includes("limit=") ? 100 : 20,
+    )(options),
+  );
+
+  const filter: Expression = new Expression.Literal(true);
+  const page = reactiveStoreFetch(resource, filter, { limit: 3 });
+  const all = reactiveStoreFetch(resource, filter);
+  assert.strictEqual(mockGetRequestLog().length, 2);
+
+  await wait(60);
+  assert.strictEqual(page.get().loading, true);
+  assert.deepStrictEqual(all.get().value, data);
+  assert.strictEqual(all.get().loading, false);
+
+  await wait(80);
+  assert.deepStrictEqual(page.get().value, data.slice(0, 3));
+  assert.strictEqual(page.get().loading, false);
+  assert.deepStrictEqual(all.get().value, data);
+  assert.strictEqual(all.get().loading, false);
+  assert.strictEqual(mockGetRequestLog().length, 2);
+});
+
+void test("a page fetches more rows when another query's refresh leaves it short", async () => {
+  mockClearHandlers();
+  clearStores();
+
+  const resource = "permissions";
+  const data = Array.from({ length: 5 }, (_, i) => ({ _id: `item-${i + 1}` }));
+  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, data));
+
+  const filter: Expression = new Expression.Literal(true);
+  const page = reactiveStoreFetch(resource, filter, { limit: 3 });
+  await wait(50);
+
+  mockClearHandlers();
+  const afterDelete = data.filter((r) => r._id !== "item-2");
+  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, afterDelete));
+  const deleted = reactiveStoreFetch(
+    resource,
+    Expression.parse("_id = 'item-2'"),
+    { freshness: Date.now() },
+  );
+  await wait(50);
+  assert.deepStrictEqual(deleted.get().value, []);
+  assert.strictEqual(page.get().loading, false);
+  assert.deepStrictEqual(rowIds(page.get().value), [
+    "item-1",
+    "item-3",
+    "item-4",
+  ]);
+});
+
+void test("a page whose request fails is loaded by the retry", async (t) => {
+  mockClearHandlers();
+  clearStores();
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  t.mock.method(console, "error", () => {});
+  const flush = async (): Promise<void> => {
+    for (let i = 0; i < 20; i++) await Promise.resolve();
+  };
+
+  const resource = "permissions";
+  mockRegisterHandler(() => Promise.reject(new Error("failed")));
+  const page = reactiveStoreFetch(resource, new Expression.Literal(true), {
+    limit: 3,
+  });
+  await flush();
+  assert.strictEqual(page.get().loading, true);
+  assert.strictEqual(mockGetRequestLog().length, 1);
+
+  mockClearHandlers();
+  mockRegisterHandler(mockQueryHandler(`api/${resource}/`, [{ _id: "p-1" }]));
+  t.mock.timers.tick(10000);
+  await flush();
+  assert.strictEqual(page.get().loading, false);
+  assert.deepStrictEqual(rowIds(page.get().value), ["p-1"]);
+});
+
+void test("display carve-out: covered prefix still shows stale rows after invalidate() while loading", async () => {
   mockClearHandlers();
   clearStores();
 
@@ -2191,59 +2155,68 @@ void test("display carve-out: covered prefix still shows stale rows after invali
   await wait(50);
   assert.strictEqual(broad.get().value.length, 10);
 
-  // Delayed handler so the invalidation refetch and the new probe both stay
+  // Delayed handler so the invalidation refetch and the page's request stay
   // in flight — coverage remains stale (t0) for the duration of the check.
   mockClearHandlers();
   mockRegisterHandler(mockQueryHandler(`api/${resource}/`, data, 200));
 
   invalidate(Date.now() + 100000);
 
-  // Brand-new paged key (limit 4); its probe is in flight. The covered prefix
+  // Brand-new paged key (limit 4), still loading. The covered prefix
   // is a display path and must NOT be floored — the stale-but-provably-prefix
   // rows stay on screen with loading:true rather than blanking.
-  const q = pagedFetch(resource, filter, { limit: 4, sort: { _id: 1 } });
-  assert.strictEqual(q.loading, true);
+  const page = reactiveStoreFetch(resource, filter, { limit: 4 });
+  assert.strictEqual(page.get().loading, true);
   assert.deepStrictEqual(
-    rowIds(q.value),
+    rowIds(page.get().value),
     ["item-01", "item-02", "item-03", "item-04"],
-    "stale prefix must remain visible during the post-invalidate probe",
+    "stale prefix must remain visible while the page loads",
   );
 
   await wait(250); // let the in-flight requests settle before teardown
   void broad;
 });
 
-void test("regression: re-rendering a resolved paged query issues no new requests", async () => {
-  // Guards pagedFetch's freshness floor: once resolved, the bookmark's
-  // timestamp must not exceed the data region's, so a re-render stays covered.
+void test("a page demanding fresher data shows the older rows while it loads", async () => {
+  mockClearHandlers();
+  clearStores();
+
+  const data = [{ _id: "a" }, { _id: "b" }, { _id: "c" }];
+  mockRegisterHandler(mockQueryHandler("api/users/", data));
+
+  const filter: Expression = new Expression.Literal(true);
+  const all = reactiveStoreFetch("users", filter);
+  await wait(50);
+
+  const page = reactiveStoreFetch("users", filter, {
+    limit: 2,
+    freshness: Date.now(),
+  });
+  assert.strictEqual(page.get().loading, true);
+  assert.deepStrictEqual(rowIds(page.get().value), ["a", "b"]);
+
+  await wait(50);
+  assert.strictEqual(page.get().loading, false);
+  void all;
+});
+
+void test("re-rendering a loaded page issues no new requests", async () => {
   mockClearHandlers();
   clearStores();
 
   const resource = "users";
-  const data = Array.from({ length: 8 }, (_, i) => ({
-    _id: `item-${String(i + 1).padStart(2, "0")}`,
-  }));
+  const data = Array.from({ length: 8 }, (_, i) => ({ _id: `item-${i + 1}` }));
   mockRegisterHandler(mockQueryHandler(`api/${resource}/`, data));
 
   const filter: Expression = new Expression.Literal(true);
-
-  pagedFetch(resource, filter, { limit: 5, sort: { _id: 1 } });
+  const page = reactiveStoreFetch(resource, filter, { limit: 5 });
   await wait(50);
-  pagedFetch(resource, filter, { limit: 5, sort: { _id: 1 } });
-  await wait(50);
-  const resolved = pagedFetch(resource, filter, { limit: 5, sort: { _id: 1 } });
-  assert.strictEqual(resolved.loading, false);
-  assert.strictEqual(resolved.value.length, 5);
 
   mockClearRequestLog();
-  const again = pagedFetch(resource, filter, { limit: 5, sort: { _id: 1 } });
+  const again = reactiveStoreFetch(resource, filter, { limit: 5 }).get();
   assert.strictEqual(again.loading, false);
-  assert.deepStrictEqual(rowIds(again.value), rowIds(resolved.value));
-  assert.strictEqual(
-    mockGetRequestLog().length,
-    0,
-    "a settled paged query must not refetch on re-render",
-  );
+  assert.strictEqual(again.value, page.get().value);
+  assert.strictEqual(mockGetRequestLog().length, 0);
 });
 
 // =============================================================================
@@ -2252,8 +2225,8 @@ void test("regression: re-rendering a resolved paged query issues no new request
 //
 // A response lands into the regions its request still owns even when the
 // initiating signal was disposed mid-flight; pruneCache then decides
-// retention. The count/bookmark settle guards stay (their caches are
-// per-query-keyed and would be orphaned by a post-disposal write).
+// retention. The count settle guard stays (its cache is per-query-keyed and
+// would be orphaned by a post-disposal write).
 
 void test("a disposed initiator's response is kept when a live overlapping query needs it", async () => {
   mockClearHandlers();
@@ -2460,8 +2433,8 @@ void test("a demand fresher than an in-flight request does not reuse it", async 
 //   2. bookmarkToExpression — evaluated client-side by findMatchingObjects to
 //                             decide which cached rows fall inside a bounded
 //                             region
-//   3. MongoDB              — the probe's sort order and the bounded fetch's
-//                             range matching (via toMongoQuery; see the
+//   3. MongoDB              — the sort order of a page's request and the range
+//                             matching of its filter (via toMongoQuery; see the
 //                             bookmark translation test in test/db.ts)
 //
 // The pagination contract: a sort key holds numbers, strings or booleans,

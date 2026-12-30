@@ -4,7 +4,6 @@ import { createFilter } from "./filter-component.ts";
 import { createIndexTable } from "./index-table-component.ts";
 import {
   fetch as reactiveFetch,
-  pagedFetch,
   count as reactiveCount,
   invalidate,
 } from "./reactive-store.ts";
@@ -185,7 +184,7 @@ export function createPage(attrs: Attrs): HTMLElement {
 
   // Reactive data signals
   const presetsQuery = (): { value: unknown[]; loading: boolean } =>
-    pagedFetch("presets", filter, { sort, limit: showCount.get() });
+    reactiveFetch("presets", filter, { sort, limit: showCount.get() }).get();
   const countQuery = reactiveCount("presets", filter);
   const provisionsQuery = reactiveFetch(
     "provisions",

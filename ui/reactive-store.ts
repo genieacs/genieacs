@@ -20,7 +20,7 @@ import {
   untracked,
 } from "./signals.ts";
 import { SkewedDate } from "./skewed-date.ts";
-import { subtract, covers } from "../lib/common/expression/synth.ts";
+import { subtract, covers, minimize } from "../lib/common/expression/synth.ts";
 import {
   bookmarkToExpression,
   compareFunction,
@@ -65,8 +65,6 @@ function evaluate(
   });
 }
 
-type BookmarkData = Record<string, null | boolean | number | string>;
-
 export interface QueryState<T> {
   value: T;
   timestamp: number; // 0 means never fetched
@@ -77,31 +75,6 @@ interface CachedCount {
   value: number;
   timestamp: number;
   stale: boolean; // invalidated; show while revalidating, never settle on it
-}
-
-interface CachedBookmark {
-  data: BookmarkData | null;
-  timestamp: number;
-  stale: boolean; // invalidated; show while revalidating, never settle on it
-}
-
-export class Bookmark {
-  constructor(
-    private _data: BookmarkData,
-    private _sort: Record<string, number>,
-  ) {}
-
-  // bookmarkToExpression returns condition for rows <= bookmark position
-  applySkip(filter: Expression): Expression {
-    const condition = bookmarkToExpression(this._data, this._sort);
-    return Expression.and(filter, condition);
-  }
-
-  // NOT(rows <= bookmark) = rows > bookmark
-  applyLimit(filter: Expression): Expression {
-    const condition = bookmarkToExpression(this._data, this._sort);
-    return Expression.and(filter, new Expression.Unary("NOT", condition));
-  }
 }
 
 // A Set that notifies the owning QuerySignal when entries are removed,
@@ -194,16 +167,6 @@ export class QuerySignal<T> extends SignalBase<QueryState<T>> {
   }
 }
 
-// Cast a cached object or probe response row to the shape toBookmark expects
-function asRow(
-  obj: unknown,
-): Record<string, string | number | boolean | { value: [string] } | null> {
-  return obj as Record<
-    string,
-    string | number | boolean | { value: [string] } | null
-  >;
-}
-
 // =============================================================================
 // Regions
 // =============================================================================
@@ -280,11 +243,52 @@ function intersects(a: Expression, b: Expression): boolean {
   return result;
 }
 
+// The area the regions cover, simplified so that the boundaries between
+// adjacent regions drop out. Otherwise paginate() splits what isn't covered
+// along each of them, for every sorted column. Memoized one region at a time,
+// so adding a region only takes one more step.
+const NOTHING: Expression = new Expression.Literal(false);
+const coverageMemo = new WeakMap<Expression, WeakMap<Expression, Expression>>();
+function coverageOf(regions: Region[]): Expression {
+  return regions.reduce((covered, { filter }) => {
+    let byFilter = coverageMemo.get(covered);
+    if (!byFilter) {
+      byFilter = new WeakMap();
+      coverageMemo.set(covered, byFilter);
+    }
+    let result = byFilter.get(filter);
+    if (!result) {
+      result = minimize(Expression.or(covered, filter));
+      byFilter.set(filter, result);
+    }
+    return result;
+  }, NOTHING);
+}
+
 function unionOf(filters: Expression[]): Expression {
   return filters.reduce(
     (acc, f) => Expression.or(acc, f),
     new Expression.Literal(false) as Expression,
   );
+}
+
+// Drops the part of a region that's in none of the given areas. The rest is split
+// by area, as a filter that combines them is slow to work with.
+function trim(region: Region, areas: Expression[]): Region[] {
+  const now = SkewedDate.now();
+  const parts: Region[] = [];
+  let { filter, objects } = region;
+  for (const area of areas) {
+    if (covers(area, filter)) return [...parts, { ...region, filter, objects }];
+    parts.push({
+      ...region,
+      filter: Expression.and(filter, area),
+      objects: objects.filter((obj) => matchesRow(area, obj, now)),
+    });
+    filter = Expression.and(filter, new Expression.Unary("IS NOT TRUE", area));
+    objects = objects.filter((obj) => !matchesRow(area, obj, now));
+  }
+  return parts;
 }
 
 function matchesRow(
@@ -364,9 +368,7 @@ export function resetRetryState(): void {
 // equals comparator for the read-graph computeds: same length and
 // element-wise identical references. Exact because regions are immutable and
 // rows are moved-not-copied, so an unchanged element keeps its reference.
-// Exported for consumers that re-derive arrays from query results (e.g.
-// pagedFetch's per-call slices) and want the same identity stability.
-export function sameRefs<T>(prev: readonly T[], next: readonly T[]): boolean {
+function sameRefs<T>(prev: readonly T[], next: readonly T[]): boolean {
   if (prev.length !== next.length) return false;
   for (let i = 0; i < prev.length; i++)
     if (!Object.is(prev[i], next[i])) return false;
@@ -378,6 +380,9 @@ export function sameRefs<T>(prev: readonly T[], next: readonly T[]): boolean {
 interface FetchQueryEntry {
   weakRef: globalThis.WeakRef<QuerySignal<unknown[]>>;
   filter: Expression;
+  sort: Record<string, number>;
+  // Pages only want this many of the first rows
+  limit?: number;
   // Effective demanded freshness. Raised when fetch() re-demands fresher
   // data; lowered to the request's issue time when the settle pass fires the
   // request that will satisfy it (a future-dated freshness means "refetch
@@ -389,6 +394,15 @@ interface FetchQueryEntry {
   // succeed (they dedup against its pending otherwise). The retry thunk and
   // invalidate() un-park; the query stays loading throughout.
   backedOff: boolean;
+  // The part of the filter whose rows are shown, for as long as the query is
+  // live. While a page loads, that's the rows loaded so far. After that, it's up
+  // to its last row, or the whole filter if there are fewer rows than the limit.
+  area: StateSignal<Expression>;
+  // Whether regions, pending ones included, cover all the rows to show
+  complete: boolean;
+  // A page's request in flight. Its area isn't known until the rows arrive,
+  // so there's no pending region for it.
+  request: RegionRequest | null;
   overlap: ComputedSignal<Region[]>;
   data: ComputedSignal<unknown[]>;
 }
@@ -398,25 +412,16 @@ interface CountQueryEntry {
   filter: Expression;
 }
 
-interface BookmarkQueryEntry {
-  weakRef: globalThis.WeakRef<QuerySignal<Bookmark | null>>;
-  filter: Expression;
-  sort: Record<string, number>;
-  limit: number;
-}
-
 class ResourceStore {
   // The store of truth: an immutable array of disjoint regions. Every
   // change writes a brand-new array reference (and new region objects for
   // the regions that changed).
   private regionsSignal: StateSignal<Region[]>;
-  // Counts and bookmarks are parallel lightweight caches (per-query-keyed),
-  // not region projections.
+  // Counts are a parallel lightweight cache (per-query-keyed), not region
+  // projections.
   private counts: Map<string, CachedCount>;
-  private bookmarks: Map<string, CachedBookmark>;
   private fetchQueries: Map<string, FetchQueryEntry>;
   private countQueries: Map<string, CountQueryEntry>;
-  private bookmarkQueries: Map<string, BookmarkQueryEntry>;
   private registry: globalThis.FinalizationRegistry<{
     type: string;
     key: string;
@@ -425,10 +430,8 @@ class ResourceStore {
   constructor(private resourceType: string) {
     this.regionsSignal = new StateSignal<Region[]>([]);
     this.counts = new Map();
-    this.bookmarks = new Map();
     this.fetchQueries = new Map();
     this.countQueries = new Map();
-    this.bookmarkQueries = new Map();
 
     this.registry = new globalThis.FinalizationRegistry(({ type, key }) => {
       this.onQueryDisposed(type, key);
@@ -436,10 +439,9 @@ class ResourceStore {
   }
 
   // Read the regions without registering a dependency. Everything outside
-  // the per-query read-graph computeds (the settle pass, display helpers,
-  // count/bookmark anchoring) must use this: those paths can run inside a
-  // consumer's computation, and entangling the consumer with the regions
-  // signal would redraw it on every region change.
+  // the per-query read-graph computeds (the settle pass, paging) must use this:
+  // those paths can run inside a consumer's computation, and entangling the
+  // consumer with the regions signal would redraw it on every region change.
   private peekRegions(): Region[] {
     return untracked(() => this.regionsSignal.get());
   }
@@ -447,10 +449,11 @@ class ResourceStore {
   fetch(
     filter: Expression,
     sort: Record<string, number>,
+    limit: number | undefined,
     freshness: number,
   ): QuerySignal<unknown[]> {
     const filterStr = filter.toString();
-    const key = `${filterStr}:${JSON.stringify(sort)}`;
+    const key = `${filterStr}:${JSON.stringify(sort)}:${limit}`;
 
     const existingEntry = this.fetchQueries.get(key);
     if (existingEntry) {
@@ -482,7 +485,13 @@ class ResourceStore {
     signal._setOnDispose(() => this.onQueryDisposed("fetch", key));
 
     untracked(() => {
-      const entry = this.createFetchEntry(signal, filter, sort, freshness);
+      const entry = this.createFetchEntry(
+        signal,
+        filter,
+        sort,
+        limit,
+        freshness,
+      );
       this.fetchQueries.set(key, entry);
       this.registry.register(signal, { type: "fetch", key });
       this.settle([entry]);
@@ -528,62 +537,6 @@ class ResourceStore {
     return signal;
   }
 
-  // Resolves to a Bookmark bounding (at least) the first `limit` records of
-  // the filter, or null when fewer than `limit` records exist. The bound is
-  // anchored to current cache coverage: cached fresh matches are counted
-  // locally and only the remainder is probed, so the probe's skip stays
-  // below one page regardless of pagination depth. Consequently the same
-  // (filter, sort, limit) can yield different — equally valid — bookmarks
-  // depending on coverage state at probe time; freshness governs staleness.
-  createBookmark(
-    filter: Expression,
-    sort: Record<string, number>,
-    limit: number,
-    freshness: number,
-  ): QuerySignal<Bookmark | null> {
-    const filterStr = filter.toString();
-    const key = `${filterStr}:${JSON.stringify(sort)}:${limit}`;
-
-    const existingEntry = this.bookmarkQueries.get(key);
-    if (existingEntry) {
-      const existing = existingEntry.weakRef.deref();
-      if (existing) {
-        // Use _peek() to avoid registering a dependency on the caller
-        const state = existing._peek();
-        if (state.timestamp < freshness && !state.loading) {
-          existing._update(state.value, state.timestamp, true);
-          this.triggerBookmarkRefresh(filter, sort, limit, freshness, existing);
-        }
-        return existing;
-      }
-    }
-
-    const signal = new QuerySignal<Bookmark | null>(null);
-    signal._setOnDispose(() => this.onQueryDisposed("bookmark", key));
-    const weakRef = new globalThis.WeakRef(signal);
-    this.bookmarkQueries.set(key, {
-      weakRef,
-      filter,
-      sort,
-      limit,
-    });
-    this.registry.register(signal, { type: "bookmark", key });
-
-    const cached = this.bookmarks.get(key);
-    if (cached && !cached.stale && cached.timestamp >= freshness) {
-      const bookmark = cached.data ? new Bookmark(cached.data, sort) : null;
-      signal._update(bookmark, cached.timestamp, false);
-    } else {
-      if (cached) {
-        const bookmark = cached.data ? new Bookmark(cached.data, sort) : null;
-        signal._update(bookmark, cached.timestamp, true);
-      }
-      this.triggerBookmarkRefresh(filter, sort, limit, freshness, signal);
-    }
-
-    return signal;
-  }
-
   // ---------------------------------------------------------------------------
   // The per-query read graph: pure projections over the regions signal,
   // stabilized by `equals` so untouched queries stay silent.
@@ -593,15 +546,21 @@ class ResourceStore {
     signal: QuerySignal<unknown[]>,
     filter: Expression,
     sort: Record<string, number>,
+    limit: number | undefined,
     freshness: number,
   ): FetchQueryEntry {
+    const area = new StateSignal<Expression>(
+      limit ? new Expression.Literal(false) : filter,
+    );
     // Layer 1 — which regions does this query touch? `equals` keeps the
     // prior array when the overlapping set is unchanged, gating Layer 2.
     // intersects is memoized on the filter pair, so a recompute after a
     // mutation only pays espresso for footprints minted by that mutation.
     const overlap = new ComputedSignal<Region[]>(
       () =>
-        this.regionsSignal.get().filter((r) => intersects(r.filter, filter)),
+        this.regionsSignal
+          .get()
+          .filter((r) => intersects(r.filter, area.get())),
       { equals: sameRefs },
     );
     // Layer 2 — the matching rows, sorted. When a carve renarrows a region
@@ -614,9 +573,10 @@ class ResourceStore {
         const now = SkewedDate.now();
         for (const region of overlap.get()) {
           for (const obj of region.objects)
-            if (matchesRow(filter, obj, now)) rows.push(obj);
+            if (matchesRow(area.get(), obj, now)) rows.push(obj);
         }
-        return rows.sort(compare);
+        rows.sort(compare);
+        return limit ? rows.slice(0, limit) : rows;
       },
       { equals: sameRefs },
     );
@@ -624,8 +584,13 @@ class ResourceStore {
     return {
       weakRef: new globalThis.WeakRef(signal),
       filter,
+      sort,
+      limit,
       freshness,
       backedOff: false,
+      area,
+      complete: false,
+      request: null,
       overlap,
       data,
     };
@@ -647,7 +612,8 @@ class ResourceStore {
         // to be carved and refetched, so it must already read as loading.
         // Failed footprints stay stale until a retry lands, so a failing
         // query honestly keeps loading: true.
-        const loading = regions.some((r) => !servable(r, entry.freshness));
+        const loading =
+          !entry.complete || regions.some((r) => !servable(r, entry.freshness));
         const timestamp = regions.length
           ? Math.min(...regions.map((r) => r.timestamp))
           : 0;
@@ -668,6 +634,8 @@ class ResourceStore {
   //
   // Self-terminating: after carving, a demand's gap is covered by pending
   // regions, so the next settle finds an empty gap and writes nothing.
+  //
+  // Pages are requested separately, as each has its own sort and limit.
   private settle(entriesArg?: FetchQueryEntry[]): void {
     untracked(() => {
       const entries = entriesArg ?? [...this.fetchQueries.values()];
@@ -680,7 +648,25 @@ class ResourceStore {
       for (const entry of entries) {
         const signal = entry.weakRef.deref();
         if (!signal || signal._disposed) continue;
-        if (entry.backedOff) continue;
+        if (entry.backedOff || entry.request) continue;
+        // Regions keep covering an area once it's been requested, so only their
+        // freshness can change. Or a page can be short of rows, when another
+        // query's refresh took some out of its area.
+        const short =
+          entry.area.get() !== entry.filter &&
+          entry.data.get().length < entry.limit!;
+        if (
+          entry.complete &&
+          !short &&
+          entry.overlap
+            .get()
+            .every((r) => countsTowardCoverage(r, entry.freshness))
+        )
+          continue;
+        if (entry.limit) {
+          this.settlePage(entry, entry.limit, issuedAt);
+          continue;
+        }
 
         let gap: Expression = entry.filter;
         for (const region of regions) {
@@ -692,6 +678,7 @@ class ResourceStore {
           if (countsTowardCoverage(region, entry.freshness))
             gap = subtract(region.filter, gap); // subtract(x, y) = y − x
         }
+        entry.complete = true;
         if (isFalse(gap)) continue;
 
         regions = this.carve(regions, gap, issuedAt, req);
@@ -707,7 +694,86 @@ class ResourceStore {
 
       if (!carvedAny) return;
       this.regionsSignal.set(regions);
-      void this.runRequest(req, unionOf(gaps));
+      // What's left of a carved region may not overlap any live query
+      this.pruneCache();
+      const params = { filter: unionOf(gaps).toString() };
+      void this.runRequest(req, params, (rows) => this.land(req, rows));
+    });
+  }
+
+  // Request the rows a page is missing. The rows loaded from the top are left
+  // out, but not those after the first gap, so that the last row returned is
+  // the page's last row.
+  private settlePage(
+    entry: FetchQueryEntry,
+    limit: number,
+    issuedAt: number,
+  ): void {
+    const { filter, sort, freshness, area } = entry;
+    const upTo = (row: unknown): Expression =>
+      bookmarkToExpression(
+        toBookmark(sort, row as Parameters<typeof toBookmark>[1]),
+        sort,
+      );
+    const before = (gap: Expression): Expression =>
+      Expression.and(filter, new Expression.Unary("IS NOT TRUE", gap));
+    const complete = (last: unknown): void => {
+      area.set(last ? Expression.and(filter, upTo(last)) : filter);
+      entry.complete = true;
+    };
+
+    const regions = this.peekRegions().filter((r) =>
+      intersects(r.filter, filter),
+    );
+    const fresh = regions.filter((r) => servable(r, freshness));
+    const afterGap = paginate(coverageOf(fresh), filter, sort);
+    const rows = this.findMatchingObjects(before(afterGap), sort);
+    if (rows.length >= limit || isFalse(afterGap)) {
+      complete(rows[limit - 1]);
+      return;
+    }
+
+    // Stale rows are shown too while the page loads, but areas with no data yet
+    // don't count as loaded
+    if (!entry.complete) {
+      const withData = regions.filter((r) => r.timestamp > 0);
+      const notShown =
+        withData.length > fresh.length
+          ? paginate(coverageOf(withData), filter, sort)
+          : afterGap;
+      area.set(before(notShown));
+    }
+
+    entry.complete = false;
+
+    const missing = limit - rows.length;
+    const remainder = Expression.and(filter, afterGap);
+    const req: RegionRequest = { issuedAt, entries: [entry] };
+    entry.request = req;
+    entry.freshness = Math.min(freshness, issuedAt);
+
+    const params = {
+      filter: remainder.toString(),
+      limit: String(missing),
+      sort: JSON.stringify(sort),
+    };
+    void this.runRequest(req, params, (response) => {
+      if (entry.request !== req) return; // disposed or invalidated
+      entry.request = null;
+      untracked(() => {
+        // The page only needs the rows that the response continues from
+        area.set(before(afterGap));
+        this.pruneCache(true);
+
+        const last = response[missing - 1];
+        const gap = last ? Expression.and(remainder, upTo(last)) : remainder;
+        this.regionsSignal.set(
+          this.carve(this.peekRegions(), gap, issuedAt, req),
+        );
+        complete(last);
+        this.land(req, response);
+        this.pruneCache();
+      });
     });
   }
 
@@ -763,17 +829,17 @@ class ResourceStore {
     return kept;
   }
 
-  // Issue the (single, coalesced) request for a settle pass.
   private async runRequest(
     req: RegionRequest,
-    filter: Expression,
+    params: Record<string, string>,
+    land: (rows: unknown[]) => void,
   ): Promise<void> {
     try {
       const res = (await request(`/api/${this.resourceType}/`, {
-        params: { filter: filter.toString() },
+        params,
       }).then((r) => r.json())) as unknown[];
       reportSuccess();
-      this.land(req, res);
+      land(res);
     } catch (err) {
       console.error(`Error fetching ${this.resourceType}:`, err);
       this.handleFailure(req);
@@ -811,6 +877,7 @@ class ResourceStore {
       });
       if (!changed) return;
       this.regionsSignal.set(next);
+      this.settle();
       this.refreshFetchQueries();
     });
   }
@@ -829,7 +896,10 @@ class ResourceStore {
         return { ...region, state: "stale", owner: null };
       });
       if (changed) this.regionsSignal.set(next);
-      for (const entry of req.entries) entry.backedOff = true;
+      for (const entry of req.entries) {
+        entry.backedOff = true;
+        if (entry.request === req) entry.request = null;
+      }
       this.settle();
       this.refreshFetchQueries();
       reportFailure(() =>
@@ -841,11 +911,6 @@ class ResourceStore {
       );
     });
   }
-
-  // ---------------------------------------------------------------------------
-  // Display helpers (stale-while-revalidate paths — deliberately NOT keyed
-  // off servability; provably-positioned stale rows stay visible).
-  // ---------------------------------------------------------------------------
 
   private findMatchingObjects(
     filter: Expression,
@@ -860,25 +925,8 @@ class ResourceStore {
     return matches.sort(compareFunction(sort));
   }
 
-  // Cached objects forming the sort-contiguous covered prefix of the
-  // filter — provably the first records of the query result (as of the
-  // coverage's freshness). Purely a cache read; never issues a request.
-  coveredPrefix(
-    filter: Expression,
-    sort: Record<string, number>,
-    freshness: number,
-  ): unknown[] {
-    const covered = this.peekRegions().filter((r) => r.timestamp >= freshness);
-    if (covered.length === 0) return [];
-    const combined = unionOf(covered.map((r) => r.filter));
-    if (isFalse(combined)) return [];
-    const [satisfied] = paginate(combined, filter, sort);
-    if (isFalse(satisfied)) return [];
-    return this.findMatchingObjects(satisfied, sort);
-  }
-
   // ---------------------------------------------------------------------------
-  // Counts and bookmarks (parallel mechanisms)
+  // Counts (a parallel mechanism)
   // ---------------------------------------------------------------------------
 
   private triggerCountRefresh(
@@ -927,112 +975,6 @@ class ResourceStore {
     void doCount();
   }
 
-  private triggerBookmarkRefresh(
-    filter: Expression,
-    sort: Record<string, number>,
-    limit: number,
-    freshness: number,
-    signal: QuerySignal<Bookmark | null>,
-  ): void {
-    const signalRef = new globalThis.WeakRef(signal);
-    const key = `${filter.toString()}:${JSON.stringify(sort)}:${limit}`;
-
-    const settle = (
-      s: QuerySignal<Bookmark | null>,
-      data: BookmarkData | null,
-      timestamp: number,
-    ): void => {
-      this.bookmarks.set(key, { data, timestamp, stale: false });
-      s._update(data ? new Bookmark(data, sort) : null, timestamp, false);
-    };
-
-    const doBookmark = async (): Promise<void> => {
-      try {
-        const s = signalRef.deref();
-        if (!s || s._disposed) return;
-
-        // Split the filter into the sort-contiguous covered prefix and the
-        // remainder, count the cached prefix matches, and probe only the
-        // remainder. Anchoring to the prefix keeps the probe's skip below
-        // one page regardless of pagination depth, makes the skip
-        // arithmetic exact even when coverage is scattered (non-prefix
-        // coverage stays in the remainder, where the server counts it),
-        // and inserts before the covered region can't starve the next
-        // chunk of new rows.
-        //
-        // Only servable regions anchor the count: stale and pending
-        // coverage is exactly what an invalidation taints, so a bookmark
-        // resolved after one never counts pre-invalidation rows.
-        const freshRegions = this.peekRegions().filter((r) =>
-          servable(r, freshness),
-        );
-        const combined = unionOf(freshRegions.map((r) => r.filter));
-        // The resolved bookmark is only as fresh as the oldest region that
-        // contributed to the match count
-        const timestamp = freshRegions.length
-          ? Math.min(...freshRegions.map((r) => r.timestamp))
-          : Date.now();
-
-        const [satisfied, remainder] = paginate(combined, filter, sort);
-        const cachedMatches = this.findMatchingObjects(satisfied, sort);
-        const m = cachedMatches.length;
-
-        if (m >= limit) {
-          // The first `limit` records are all cached — bound by the
-          // limit-th match without any request
-          settle(
-            s,
-            toBookmark(sort, asRow(cachedMatches[limit - 1])),
-            timestamp,
-          );
-          return;
-        }
-
-        if (remainder instanceof Expression.Literal && !remainder.value) {
-          // The filter is fully covered and only m < limit records exist
-          settle(s, null, timestamp);
-          return;
-        }
-
-        const res = (await request(`/api/${this.resourceType}/`, {
-          params: {
-            filter: remainder.toString(),
-            skip: String(limit - m - 1),
-            limit: "1",
-            sort: JSON.stringify(sort),
-            projection: Object.keys(sort).join(","),
-          },
-        }).then((r) => r.json())) as unknown[];
-        reportSuccess();
-
-        // Like count (and unlike region fetches), this guard must STAY: the
-        // bookmark cache is per-query-keyed and only reclaimable while its
-        // query-map entry lives, so a post-disposal settle() would orphan it.
-        const s2 = signalRef.deref();
-        if (!s2 || s2._disposed) return;
-
-        if (res.length === 0) {
-          // Fewer than limit − m records in the remainder → total < limit
-          settle(s2, null, timestamp);
-          return;
-        }
-
-        // The probe row bounds the whole first-`limit` set: paginate
-        // guarantees every record of the satisfied prefix (the m cached
-        // matches) sorts before every record of the remainder, so the
-        // (limit − m)-th remainder record is the limit-th record overall.
-        settle(s2, toBookmark(sort, asRow(res[0])), timestamp);
-      } catch (err) {
-        console.error(`Error creating bookmark for ${this.resourceType}:`, err);
-        // Keep loading: true and retry with backoff (the disposal guard at
-        // the top of doBookmark ends the loop once nobody is listening).
-        reportFailure(() => void doBookmark());
-      }
-    };
-
-    void doBookmark();
-  }
-
   // ---------------------------------------------------------------------------
   // Invalidation
   // ---------------------------------------------------------------------------
@@ -1061,22 +1003,22 @@ class ResourceStore {
         return region;
       });
       if (changed) this.regionsSignal.set(next);
-      // An invalidation demands current truth now — bypass any retry backoff
-      for (const entry of this.fetchQueries.values()) entry.backedOff = false;
+      for (const entry of this.fetchQueries.values()) {
+        // An invalidation demands current truth now — bypass any retry backoff
+        entry.backedOff = false;
+        if (entry.request && entry.request.issuedAt < timestamp)
+          entry.request = null;
+      }
       this.settle();
       this.refreshFetchQueries();
     });
 
-    // Counts and bookmarks: mark pre-invalidation cache entries stale so a
-    // newborn query shows them only as stale-while-revalidate, and re-trigger
-    // live signals (skipping ones already refreshing).
+    // Counts: mark pre-invalidation cache entries stale so a newborn query
+    // shows them only as stale-while-revalidate, and re-trigger live signals
+    // (skipping ones already refreshing).
     for (const [key, cached] of this.counts) {
       if (cached.timestamp < timestamp && !cached.stale)
         this.counts.set(key, { ...cached, stale: true });
-    }
-    for (const [key, cached] of this.bookmarks) {
-      if (cached.timestamp < timestamp && !cached.stale)
-        this.bookmarks.set(key, { ...cached, stale: true });
     }
 
     for (const [key, entry] of this.countQueries) {
@@ -1092,33 +1034,7 @@ class ResourceStore {
       }
     }
 
-    for (const [key, entry] of this.bookmarkQueries) {
-      const signal = entry.weakRef.deref();
-      if (!signal || signal._disposed) {
-        this.bookmarkQueries.delete(key);
-        continue;
-      }
-      const state = signal._peek();
-      if (state.timestamp < timestamp && !state.loading) {
-        signal._update(state.value, state.timestamp, true);
-        this.triggerBookmarkRefresh(
-          entry.filter,
-          entry.sort,
-          entry.limit,
-          timestamp,
-          signal,
-        );
-      }
-    }
-
     this.sweepAndPrune();
-    // The settle above carves staled regions down to the live demands'
-    // footprints, and a carve can orphan the remainder (the carving demand
-    // no longer intersects it). sweepAndPrune only prunes when it swept a
-    // dead entry, so prune explicitly — otherwise the orphan lingers until
-    // some unrelated prune (often GC-timed, via the FinalizationRegistry)
-    // drops it, making post-navigation display nondeterministic.
-    this.pruneCache();
   }
 
   // ---------------------------------------------------------------------------
@@ -1127,6 +1043,7 @@ class ResourceStore {
 
   private disposeFetchEntry(key: string, entry: FetchQueryEntry): void {
     this.fetchQueries.delete(key);
+    entry.request = null;
     entry.data[Symbol.dispose]();
     entry.overlap[Symbol.dispose]();
   }
@@ -1145,12 +1062,6 @@ class ResourceStore {
         this.counts.delete(key);
       }
     }
-    for (const [key, entry] of this.bookmarkQueries) {
-      if (!entry.weakRef.deref()) {
-        this.bookmarkQueries.delete(key);
-        this.bookmarks.delete(key);
-      }
-    }
     if (swept) this.pruneCache();
   }
 
@@ -1162,11 +1073,6 @@ class ResourceStore {
     } else if (type === "count") {
       this.countQueries.delete(key);
       this.counts.delete(key);
-    } else if (type === "bookmark") {
-      this.bookmarkQueries.delete(key);
-      this.bookmarks.delete(key);
-      // Bookmark queries pin regions too — losing one can orphan.
-      this.pruneCache();
     }
   }
 
@@ -1177,14 +1083,10 @@ class ResourceStore {
   // the detail query pins the list's region), and dropping at orphan time
   // bounds the cache by the live pin set — a store whose last query dies is
   // flushed entirely. A pending region pruned mid-flight makes its land a
-  // no-op — nobody needs the response.
-  //
-  // Live bookmark queries pin too: an unresolved bookmark anchors its probe
-  // on cached regions, and pagedFetch displays the covered prefix while it
-  // resolves — a window in which the page's data fetch query doesn't exist
-  // yet. A prune landing in that window (the outgoing page's disposals race
-  // against the probe's round trip) must not flush the rows on display.
-  private pruneCache(): void {
+  // no-op — nobody needs the response. Regions can also be trimmed to just what
+  // live queries need, before a page's rows are carved out of them. Otherwise
+  // their filters get longer with each change of the sort.
+  private pruneCache(trimRegions = false): void {
     untracked(() => {
       const live: Expression[] = [];
       for (const [key, entry] of this.fetchQueries) {
@@ -1193,11 +1095,7 @@ class ResourceStore {
           this.disposeFetchEntry(key, entry);
           continue;
         }
-        live.push(entry.filter);
-      }
-      for (const entry of this.bookmarkQueries.values()) {
-        const signal = entry.weakRef.deref();
-        if (signal && !signal._disposed) live.push(entry.filter);
+        live.push(entry.area.get());
       }
 
       const regions = this.peekRegions();
@@ -1206,10 +1104,12 @@ class ResourceStore {
       // A region intersects the union of the live filters iff it intersects
       // at least one of them — per-pair checks hit the intersects memo the
       // read graph has usually already populated.
-      const kept = regions.filter((r) =>
-        live.some((f) => intersects(r.filter, f)),
-      );
-      if (kept.length !== regions.length) this.regionsSignal.set(kept);
+      const kept = regions.flatMap((r) => {
+        const needed = live.filter((f) => intersects(r.filter, f));
+        if (trimRegions) return trim(r, needed);
+        return needed.length ? [r] : [];
+      });
+      if (!sameRefs(kept, regions)) this.regionsSignal.set(kept);
     });
   }
 }
@@ -1249,12 +1149,13 @@ export function fetch(
   filter: Expression,
   options: {
     sort?: Record<string, number>;
+    limit?: number;
     freshness?: number;
   } = {},
 ): QuerySignal<unknown[]> {
   const sort = applyDefaultSort(resource, options.sort);
   const freshness = options.freshness ?? 0;
-  return getStore(resource).fetch(filter, sort, freshness);
+  return getStore(resource).fetch(filter, sort, options.limit, freshness);
 }
 
 export function count(
@@ -1264,74 +1165,6 @@ export function count(
 ): QuerySignal<number> {
   const freshness = options.freshness ?? 0;
   return getStore(resource).count(filter, freshness);
-}
-
-export function createBookmark(
-  resource: string,
-  filter: Expression,
-  sort: Record<string, number>,
-  limit: number,
-  options: {
-    freshness?: number;
-  } = {},
-): QuerySignal<Bookmark | null> {
-  const normalizedSort = applyDefaultSort(resource, sort);
-  const freshness = options.freshness ?? 0;
-  return getStore(resource).createBookmark(
-    filter,
-    normalizedSort,
-    limit,
-    freshness,
-  );
-}
-
-// Composes createBookmark and fetch into a limit-bounded query: probe for a
-// bookmark bounding the first `limit` records, then fetch only the bounded
-// region. Call inside a reactive computation — repeated calls are cheap
-// (signals are deduplicated by the store) and register dependencies, so the
-// computation re-runs as the bookmark and then the data resolve. Without
-// `limit` this degrades to a plain fetch.
-export function pagedFetch(
-  resource: string,
-  filter: Expression,
-  options: {
-    sort?: Record<string, number>;
-    limit?: number;
-    freshness?: number;
-  } = {},
-): { value: unknown[]; loading: boolean } {
-  const { sort, limit, freshness } = options;
-  if (!limit) {
-    const q = fetch(resource, filter, { sort, freshness }).get();
-    return { value: q.value, loading: q.loading };
-  }
-  const bm = createBookmark(resource, filter, sort ?? {}, limit, {
-    freshness,
-  }).get();
-  // An unresolved probe must not fall through to an unbounded fetch.
-  // timestamp === 0 means "never resolved" (vs. a resolved null value,
-  // which means the whole collection holds fewer than `limit` records).
-  // While the probe resolves, show the cached sort-contiguous covered
-  // prefix of this query — provably its first records — so e.g. a "show
-  // more" doesn't blank the records already on screen.
-  if (bm.timestamp === 0) {
-    const prefix = getStore(resource).coveredPrefix(
-      filter,
-      applyDefaultSort(resource, sort),
-      freshness ?? 0,
-    );
-    return { value: prefix.slice(0, limit), loading: true };
-  }
-  const effective = bm.value ? bm.value.applySkip(filter) : filter;
-  // Rows shown under a bookmark must be at least as fresh as the bookmark:
-  // bm.timestamp is the freshness of the bookmark's inputs, so floor the data
-  // fetch by it. Otherwise a freshly re-probed bookmark (timestamp ~ now)
-  // could pair with rows settled from stale pre-invalidation coverage.
-  const q = fetch(resource, effective, {
-    sort,
-    freshness: Math.max(freshness ?? 0, bm.timestamp),
-  }).get();
-  return { value: q.value.slice(0, limit), loading: q.loading || bm.loading };
 }
 
 export function invalidate(timestamp: number): void {

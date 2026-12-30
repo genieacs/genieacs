@@ -4,7 +4,6 @@ import { createFilter } from "./filter-component.ts";
 import { createIndexTable } from "./index-table-component.ts";
 import {
   fetch as reactiveFetch,
-  pagedFetch,
   count as reactiveCount,
   invalidate,
 } from "./reactive-store.ts";
@@ -173,7 +172,7 @@ export function createPage(attrs: Attrs): HTMLElement {
 
   // Reactive data signals
   const usersQuery = (): { value: unknown[]; loading: boolean } =>
-    pagedFetch("users", filter, { sort, limit: showCount.get() });
+    reactiveFetch("users", filter, { sort, limit: showCount.get() }).get();
   const countQuery = reactiveCount("users", filter);
 
   // Fetch permissions for role options

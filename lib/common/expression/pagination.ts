@@ -148,18 +148,21 @@ function getCover(
   return [cov, ...next.map((n) => [...nextCov, ...n])];
 }
 
+// Finds the first gap in what's been fetched of `toFetch`, in sort order. Returns
+// a filter for everything from there on, whether or not it's in `toFetch`, or
+// FALSE if there's no gap.
 export function paginate(
   fetched: Expression,
   toFetch: Expression,
   sort: Record<string, number>,
-): [Expression, Expression] {
-  fetched = normalize(fetched);
-  if (fetched instanceof Expression.Literal && !fetched.value)
-    return [new Expression.Literal(false), toFetch];
-
+): Expression {
   toFetch = normalize(toFetch);
   if (toFetch instanceof Expression.Literal && !toFetch.value)
-    return [new Expression.Literal(false), toFetch];
+    return new Expression.Literal(false);
+
+  fetched = normalize(fetched);
+  if (fetched instanceof Expression.Literal && !fetched.value)
+    return new Expression.Literal(true);
 
   const synth1 = Clause.fromExpression(fetched);
   const synth2 = Clause.fromExpression(toFetch);
@@ -169,17 +172,23 @@ export function paginate(
   const expr1Minterms = synth1.getMinterms(context, 0b100);
   const expr2MintermsC = synth2.getMinterms(context, 0b011);
 
-  const gaps = complement([
-    ...expr1Minterms,
-    ...expr2MintermsC,
-    ...context.getDcSet([...expr1Minterms, ...expr2MintermsC]),
-  ]);
-
-  const cover = gaps.flatMap((m) => getCover(context, m, Object.entries(sort)));
-  const minterms1 = context.minimize(complement([...cover, ...expr2MintermsC]));
-  const minterms2 = context.minimize(
-    complement([...minterms1, ...expr2MintermsC]),
+  // Minimized, as complement() spells out what the DC set rules out, e.g. every
+  // other ID in the filter next to each one
+  const gaps = context.minimize(
+    complement([
+      ...expr1Minterms,
+      ...expr2MintermsC,
+      ...context.getDcSet([...expr1Minterms, ...expr2MintermsC]),
+    ]),
   );
 
-  return [context.toExpression(minterms1), context.toExpression(minterms2)];
+  // One gap at a time, as minimizing all of them together is slow
+  const sortEntries = Object.entries(sort);
+  const afterGap = gaps.reduce<Minterm[]>(
+    (cur, gap) =>
+      context.minimize([...cur, ...getCover(context, gap, sortEntries)]),
+    [],
+  );
+
+  return context.toExpression(afterGap);
 }

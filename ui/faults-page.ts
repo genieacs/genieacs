@@ -3,7 +3,7 @@ import { pageSize as PAGE_SIZE } from "./config.ts";
 import { createFilter } from "./filter-component.ts";
 import { createIndexTable } from "./index-table-component.ts";
 import {
-  pagedFetch,
+  fetch as reactiveFetch,
   count as reactiveCount,
   invalidate,
 } from "./reactive-store.ts";
@@ -102,7 +102,7 @@ export function createPage(attrs: Attrs): HTMLElement {
   // Reactive data signals — the fault list is limit-bounded so only the
   // visible page is ever fetched
   const faultsQuery = (): { value: unknown[]; loading: boolean } =>
-    pagedFetch("faults", filter, { sort, limit: showCount.get() });
+    reactiveFetch("faults", filter, { sort, limit: showCount.get() }).get();
   const countQuery = reactiveCount("faults", filter);
 
   const downloadUrl = getDownloadUrl(filter);

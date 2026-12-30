@@ -74,7 +74,12 @@ function testPaginate(
   sort: Record<string, number>,
 ): void {
   const allMatches = query(q2, sort);
-  const [fulfilled, diff] = paginate(q1, q2, sort);
+  const afterGap = paginate(q1, q2, sort);
+  const fulfilled = Expression.and(
+    q2,
+    new Expression.Unary("IS NOT TRUE", afterGap),
+  );
+  const diff = Expression.and(q2, afterGap);
   assert.ok(covers(q1, fulfilled));
 
   const fulfilledMatches = query(fulfilled, sort);
@@ -110,6 +115,15 @@ void test("paginate", () => {
     for (const sort of sortOrders) {
       testPaginate(Expression.parse(q1), Expression.parse(q2), sort);
     }
+});
+
+void test("paginate a list of IDs", () => {
+  const fetched = Expression.parse("param2 < 'a'");
+  const ids = Expression.parse(
+    "id = 2 OR id = 5 OR id = 7 OR id = 12 OR id = 15",
+  );
+  for (const sort of getAllSortOrders(["param1", "id"]))
+    testPaginate(fetched, ids, sort);
 });
 
 function idsOf(rows: Row[]): Set<number> {
