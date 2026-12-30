@@ -422,20 +422,12 @@ class ResourceStore {
   private counts: Map<string, CachedCount>;
   private fetchQueries: Map<string, FetchQueryEntry>;
   private countQueries: Map<string, CountQueryEntry>;
-  private registry: globalThis.FinalizationRegistry<{
-    type: string;
-    key: string;
-  }>;
 
   constructor(private resourceType: string) {
     this.regionsSignal = new StateSignal<Region[]>([]);
     this.counts = new Map();
     this.fetchQueries = new Map();
     this.countQueries = new Map();
-
-    this.registry = new globalThis.FinalizationRegistry(({ type, key }) => {
-      this.onQueryDisposed(type, key);
-    });
   }
 
   // Read the regions without registering a dependency. Everything outside
@@ -493,7 +485,6 @@ class ResourceStore {
         freshness,
       );
       this.fetchQueries.set(key, entry);
-      this.registry.register(signal, { type: "fetch", key });
       this.settle([entry]);
       this.refreshFetchQueries();
     });
@@ -522,7 +513,6 @@ class ResourceStore {
     signal._setOnDispose(() => this.onQueryDisposed("count", filterStr));
     const weakRef = new globalThis.WeakRef(signal);
     this.countQueries.set(filterStr, { weakRef, filter });
-    this.registry.register(signal, { type: "count", key: filterStr });
 
     const cached = this.counts.get(filterStr);
     if (cached && !cached.stale && cached.timestamp >= freshness) {
