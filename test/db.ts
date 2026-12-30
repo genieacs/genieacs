@@ -4,7 +4,7 @@ import { EJSON } from "bson";
 import { Filter } from "mongodb";
 import Expression, { Value } from "../lib/common/expression.ts";
 import { convertOldPrecondition } from "../lib/db/util.ts";
-import { toMongoQuery, toSortedQueries } from "../lib/db/synth.ts";
+import { SortedQuery, toMongoQuery, toSortedQueries } from "../lib/db/synth.ts";
 import { bookmarkToExpression } from "../lib/common/expression/pagination.ts";
 
 const EARLIEST_DATE = { $date: { $numberLong: "-8640000000000000" } };
@@ -558,6 +558,47 @@ void test("toSortedQueries queries dates separately in mixed fields", () => {
   }
 });
 
+void test("toSortedQueries queries devices with and without a tag separately", () => {
+  const tag = "Tags.a0x20b._value";
+  const cases: [string, Record<string, number>, SortedQuery[]][] = [
+    [
+      "TRUE",
+      { [tag]: -1, _id: 1 },
+      [
+        {
+          filter: { _tags: { $ne: "a b" } },
+          start: null,
+          constants: { [tag]: null },
+        },
+        {
+          filter: { _tags: { $eq: "a b" } },
+          start: true,
+          constants: { [tag]: true },
+        },
+      ],
+    ],
+    // Devices with the tag aren't in the filter
+    [
+      "Tags.a0x20b IS NULL AND Tags.c IS NOT NULL",
+      { _id: 1, [tag]: 1 },
+      [
+        {
+          filter: { _tags: { $ne: "a b", $eq: "c" } },
+          start: null,
+          constants: { [tag]: null },
+        },
+      ],
+    ],
+  ];
+  for (const [filter, sort, expected] of cases) {
+    assert.deepStrictEqual(
+      toSortedQueries(Expression.parse(filter), sort, "devices"),
+      expected,
+      filter,
+    );
+  }
+});
+
 void test("toSortedQueries limits the number of mixed fields", () => {
   const all = new Expression.Literal(true);
   const sort: Record<string, number> = { _lastInform: 1, _id: 1 };
@@ -565,6 +606,6 @@ void test("toSortedQueries limits the number of mixed fields", () => {
   assert.strictEqual(toSortedQueries(all, sort, "devices").length, 16);
   sort["Param5._value"] = 1;
   assert.throws(() => toSortedQueries(all, sort, "devices"), {
-    message: "Cannot sort by more than 4 parameters with a limit",
+    message: "Cannot sort by more than 4 parameters",
   });
 });

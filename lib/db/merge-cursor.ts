@@ -5,6 +5,10 @@ import { SortedQuery } from "./synth.ts";
 
 type Doc = Record<string, any>;
 
+interface RunningQuery extends SortedQuery {
+  cursor: FindCursor<Doc>;
+}
+
 function getValue(doc: Doc, field: string): Value {
   const v = field.split(".").reduce((obj, k) => obj?.[k], doc) ?? null;
   return (v instanceof Date ? +v : v) as Value;
@@ -50,16 +54,18 @@ export default class MergeCursor {
     const waiting = [...this._queries].sort((a, b) =>
       this._compare([a.start], [b.start]),
     );
-    const cursors: FindCursor<Doc>[] = [];
-    // The next row of each cursor that has more, in order
-    const rows: { doc: Doc; key: Value[]; cursor: FindCursor<Doc> }[] = [];
+    const running: RunningQuery[] = [];
+    // The next row of each query that has more, in order
+    const rows: { doc: Doc; key: Value[]; query: RunningQuery }[] = [];
 
-    const readNext = async (cursor: FindCursor<Doc>): Promise<void> => {
-      const doc = await cursor.next();
+    const readNext = async (query: RunningQuery): Promise<void> => {
+      const doc = await query.cursor.next();
       if (!doc) return;
-      const key = this._sort.map(([field]) => getValue(doc, field));
+      const key = this._sort.map(
+        ([field]) => query.constants[field] ?? getValue(doc, field),
+      );
       const i = rows.findIndex((row) => this._compare(key, row.key) < 0);
-      rows.splice(i < 0 ? rows.length : i, 0, { doc, key, cursor });
+      rows.splice(i < 0 ? rows.length : i, 0, { doc, key, query });
     };
 
     try {
@@ -70,20 +76,20 @@ export default class MergeCursor {
 
         const due = waiting
           .filter((q) => this._compare([q.start], [position]) <= 0)
-          .map((q) => this._find(q, end - i));
+          .map((q) => ({ ...q, cursor: this._find(q, end - i) }));
         if (due.length) {
           waiting.splice(0, due.length);
-          cursors.push(...due);
+          running.push(...due);
           await Promise.all(due.map(readNext));
           continue;
         }
 
-        const { doc, cursor } = rows.shift()!;
+        const { doc, query } = rows.shift()!;
         if (i++ >= this._skip) yield doc;
-        await readNext(cursor);
+        await readNext(query);
       }
     } finally {
-      await Promise.all(cursors.map((cursor) => cursor.close()));
+      await Promise.all(running.map(({ cursor }) => cursor.close()));
     }
   }
 
@@ -98,12 +104,13 @@ export default class MergeCursor {
 
   private _find(query: SortedQuery, limit: number): FindCursor<Doc> {
     const cursor = this._collection.find(query.filter as Doc);
-    cursor.sort(Object.fromEntries(this._sort) as Record<string, 1 | -1>);
+    const sort = this._sort.filter(([field]) => !(field in query.constants));
+    cursor.sort(Object.fromEntries(sort) as Record<string, 1 | -1>);
     if (limit < Infinity) cursor.limit(limit);
     if (this._projection) {
       const projection = { ...this._projection };
       // The merge needs the sort fields, unless there as part of a parent
-      for (const [field] of this._sort) {
+      for (const [field] of sort) {
         const isIncluded = Object.keys(projection).some((k) =>
           `${field}.`.startsWith(`${k}.`),
         );

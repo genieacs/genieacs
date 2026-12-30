@@ -118,6 +118,7 @@ function getTypes(parameter: string, collection: string): MongoType[] {
       if (parameter.endsWith("Name._value")) return ["string"];
       if (parameter.endsWith("Type._value")) return ["string"];
     }
+    if (parameter.startsWith("Tags.")) return ["bool"];
     if (parameter.endsWith("_value"))
       return ["bool", "number", "date", "string"];
   } else if (collection === "tasks") {
@@ -945,11 +946,14 @@ export interface SortedQuery {
   filter: Filter<unknown>;
   // No row of the query sorts before this value of the first sort field
   start: Value;
+  // Sort fields that have the same value in all rows of the query
+  constants: Record<string, Value>;
 }
 
 // Queries that MongoDB sorts as expressions do, for their results to be merged.
 // It sorts dates after all other types rather than as numbers, so each query
-// has either only dates or no dates in each sort field that can have both.
+// has either only dates or no dates in each sort field that can have both. It
+// can't sort by whether a device has a tag, so that's the same in each query too.
 export function toSortedQueries(
   exp: Expression,
   // MongoDB fields, in order of priority
@@ -964,9 +968,10 @@ export function toSortedQueries(
     const types = getTypes(field, resource);
     return types.includes("date") && types.length > 1;
   });
-  if (mixedFields.length > MAX_MIXED_SORT_FIELDS) {
+  const tagFields = Object.keys(sort).filter((f) => f.startsWith("Tags."));
+  if (mixedFields.length + tagFields.length > MAX_MIXED_SORT_FIELDS) {
     throw new Error(
-      `Cannot sort by more than ${MAX_MIXED_SORT_FIELDS} parameters with a limit`,
+      `Cannot sort by more than ${MAX_MIXED_SORT_FIELDS} parameters`,
     );
   }
 
@@ -975,8 +980,12 @@ export function toSortedQueries(
   );
 
   const [firstField, asc] = Object.entries(sort)[0] ?? ["", 1];
-  let queries: { minterms: Minterm[]; start: Value }[] = [
-    { minterms, start: asc > 0 ? null : true },
+  let queries = [
+    {
+      minterms,
+      start: (asc > 0 ? null : true) as Value,
+      constants: {} as Record<string, Value>,
+    },
   ];
   const split = (isDate: MongoClause): void => {
     const v = context.getVar(isDate);
@@ -984,12 +993,28 @@ export function toSortedQueries(
     queries = queries.flatMap((q) => [
       { ...q, minterms: q.minterms.map((m) => [...m, falseLit(v)]) },
       {
+        ...q,
         minterms: q.minterms.map((m) => [...m, trueLit(v)]),
         start: isFirst ? -asc * MAX_DATE : q.start,
       },
     ]);
   };
+  const splitByTag = (field: string): void => {
+    const tag = decodeTag(field.slice("Tags.".length, -"._value".length));
+    const v = context.getVar(new MongoClauseArray("_tags", tag));
+    queries = queries.flatMap((q) =>
+      [null, true].map((value) => {
+        const hasTag = value ? trueLit(v) : falseLit(v);
+        return {
+          minterms: q.minterms.map((m) => [...m, hasTag]),
+          start: field === firstField ? value : q.start,
+          constants: { ...q.constants, [field]: value },
+        };
+      }),
+    );
+  };
 
+  if (filterFields.has("_tags")) tagFields.forEach(splitByTag);
   for (const field of mixedFields)
     if (filterFields.has(field)) split(new MongoClauseType(field, "date"));
   queries = queries
@@ -999,10 +1024,11 @@ export function toSortedQueries(
   for (const field of mixedFields)
     if (!filterFields.has(field))
       split(new MongoClauseCompare(field, "$gte", -MAX_DATE, "date"));
+  if (!filterFields.has("_tags")) tagFields.forEach(splitByTag);
 
-  return queries.map((q) => ({
-    filter: EJSON.deserialize(context.toQuery(q.minterms)) as Filter<unknown>,
-    start: q.start,
+  return queries.map(({ minterms: m, ...q }) => ({
+    ...q,
+    filter: EJSON.deserialize(context.toQuery(m)) as Filter<unknown>,
   }));
 }
 

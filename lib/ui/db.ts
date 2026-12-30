@@ -366,13 +366,11 @@ export function query(
   let mongoSort = Object.fromEntries(sort.map(([k, v]) => [k, Math.sign(v)]));
   if (resource === "devices") mongoSort = processDeviceSort(mongoSort);
 
-  // With a limit, the order decides which rows are returned, so it has to match
-  // that of expressions. Only device parameters can mix dates with other types.
-  const splitDates = resource === "devices" && options.limit! > 0;
-  // Built now so an invalid filter throws before any results are streamed
+  // Built now so an invalid filter throws before any results are streamed. Only
+  // devices have sort fields that MongoDB sorts differently than expressions do.
   const queries = toSortedQueries(
     filter,
-    splitDates ? mongoSort : {},
+    resource === "devices" ? mongoSort : {},
     resource,
   );
   return find(resource, queries, { ...options, sort: mongoSort });
@@ -386,8 +384,10 @@ async function* find(
   if (!queries.length) return;
 
   const collection = collections[resource as keyof typeof collections];
+  // Even a single query needs MergeCursor if it has constants, which it leaves out
+  // of the sort so that MongoDB can use an index
   const cursor =
-    queries.length > 1
+    queries.length > 1 || Object.keys(queries[0].constants).length
       ? new MergeCursor(collection, queries)
       : collection.find(queries[0].filter);
   if (options.projection) {
@@ -404,7 +404,8 @@ async function* find(
     (cursor as FindCursor).project({ password: 0, salt: 0 });
 
   if (options.skip) cursor.skip(options.skip);
-  if (options.limit) cursor.limit(options.limit);
+  // MongoDB ignores a limit's sign, but MergeCursor doesn't
+  if (options.limit) cursor.limit(Math.abs(options.limit));
 
   if (options.sort) cursor.sort(options.sort as Record<string, 1 | -1>);
 

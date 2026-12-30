@@ -8,6 +8,7 @@ type Row = { P?: { _value: unknown }; id?: number };
 
 interface FakeCursor {
   rows: Row[];
+  sortFields?: Record<string, number>;
   limitCount?: number;
   projection?: Record<string, 1>;
   closed: boolean;
@@ -16,7 +17,7 @@ interface FakeCursor {
 // Each query's rows, already sorted as MongoDB would, are in its filter.
 // Returns the cursor and those it opens on the collection.
 function mergeQueries(
-  queries: { rows: Row[]; start: Value }[],
+  queries: { rows: Row[]; start: Value; constants?: Record<string, Value> }[],
 ): [MergeCursor, FakeCursor[]] {
   const opened: FakeCursor[] = [];
   const collection = {
@@ -25,7 +26,10 @@ function mergeQueries(
       const cursor = {
         rows,
         closed: false,
-        sort: () => cursor,
+        sort(fields: Record<string, number>) {
+          this.sortFields = fields;
+          return this;
+        },
         limit(count: number) {
           this.limitCount = count;
           return this;
@@ -50,7 +54,11 @@ function mergeQueries(
   return [
     new MergeCursor(
       collection as unknown as Collection,
-      queries.map(({ rows, start }) => ({ filter: { rows }, start })),
+      queries.map(({ rows, start, constants = {} }) => ({
+        filter: { rows },
+        start,
+        constants,
+      })),
     ),
     opened,
   ];
@@ -108,6 +116,19 @@ void test("MergeCursor sorts rows that tie by the next field", async () => {
   for await (const doc of cursor.sort({ "P._value": 1, id: -1 }))
     ids.push(doc.id);
   assert.deepStrictEqual(ids, [3, 2, 1]);
+});
+
+void test("MergeCursor sorts by fields that are the same in all rows of a query", async () => {
+  const [cursor, opened] = mergeQueries([
+    { rows: rowsOf(1, 3), start: null, constants: { tag: null } },
+    { rows: rowsOf(1, 2, 3), start: null, constants: { tag: true } },
+  ]);
+  cursor.project({ id: 1 }).sort({ "P._value": 1, tag: -1 });
+  assert.deepStrictEqual(await readValues(cursor), [1, 1, 2, 3, 3]);
+  for (const { sortFields, projection } of opened) {
+    assert.deepStrictEqual(sortFields, { "P._value": 1 });
+    assert.deepStrictEqual(projection, { id: 1, "P._value": 1 });
+  }
 });
 
 void test("MergeCursor runs a query only once the merge gets to its start", async () => {
