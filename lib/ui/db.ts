@@ -233,10 +233,10 @@ function flattenFile(file: Record<string, unknown>): Record<string, unknown> {
   f["_id"] = file["_id"];
   const metadata = file.metadata as Record<string, unknown> | undefined;
   if (metadata) {
-    f["metadata.fileType"] = metadata["fileType"] || "";
-    f["metadata.oui"] = metadata["oui"] || "";
-    f["metadata.productClass"] = metadata["productClass"] || "";
-    f["metadata.version"] = metadata["version"] || "";
+    f["metadata.fileType"] = metadata["fileType"];
+    f["metadata.oui"] = metadata["oui"];
+    f["metadata.productClass"] = metadata["productClass"];
+    f["metadata.version"] = metadata["version"];
   }
   return f;
 }
@@ -297,6 +297,45 @@ interface QueryOptions {
   };
 }
 
+// The browser compares rows by these to tell which ones it has, so they must be
+// sent exactly as stored
+const SORTABLE_FIELDS: Record<string, string[]> = {
+  config: ["_id", "value"],
+  faults: [
+    "_id",
+    "device",
+    "channel",
+    "code",
+    "message",
+    "retries",
+    "provisions",
+    "timestamp",
+    "expiry",
+  ],
+  files: [
+    "_id",
+    "metadata.fileType",
+    "metadata.oui",
+    "metadata.productClass",
+    "metadata.version",
+  ],
+  permissions: ["_id", "role", "resource", "access", "filter", "validate"],
+  presets: ["_id", "channel", "weight", "schedule"],
+  provisions: ["_id", "script"],
+  tasks: ["_id", "name", "device", "timestamp", "expiry"],
+  uploads: ["_id"],
+  users: ["_id", "roles"],
+  views: ["_id", "script"],
+  virtualParameters: ["_id", "script"],
+};
+
+function isSortable(resource: string, field: string): boolean {
+  const path = Path.parse(field);
+  if (resource !== "devices") return SORTABLE_FIELDS[resource].includes(field);
+  // Any parameter, but not its attributes or names that only the database uses
+  return !path.attrLength && !/(^|\.)_/.test(field);
+}
+
 export function query(
   resource: string,
   filter: Expression,
@@ -318,7 +357,10 @@ export function query(
   );
   if (sort.length > 32 || sort.some(([, v]) => !v))
     throw new Error("Invalid sort");
-  for (const [k] of sort) Path.parse(k);
+  for (const [k] of sort) {
+    if (!isSortable(resource, k))
+      throw new Error(`Cannot sort ${resource} by ${k}`);
+  }
   for (const k of Object.keys(options.projection ?? {})) Path.parse(k);
 
   let mongoSort = Object.fromEntries(sort.map(([k, v]) => [k, Math.sign(v)]));

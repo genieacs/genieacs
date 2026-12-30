@@ -74,7 +74,6 @@ function getParam(exp: Expression, collection: string): string {
   const p = exp.path.toString();
   if (collection === "devices") {
     if (p === "DeviceID.ID") return "_id";
-    else if (p === "DeviceID") return "_deviceId";
     else if (p.startsWith("DeviceID.")) return "_deviceId._" + p.slice(9);
     else if (p === "Events.Inform") return "_lastInform";
     else if (p === "Events.Registered") return "_registered";

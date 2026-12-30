@@ -25,8 +25,9 @@ const MAX_SORT_COLUMNS = 4;
 
 function getSortable(p: Expression): Path | null {
   const expressionParams = extractPaths(p);
-  if (expressionParams.length === 1) return expressionParams[0];
-  return null;
+  if (expressionParams.length !== 1) return null;
+  // The API can't sort by attributes
+  return expressionParams[0].attrLength ? null : expressionParams[0];
 }
 
 function getDownloadUrl(
