@@ -1080,6 +1080,55 @@ export function minimize(expr: Expression): Expression {
   return Clause.fromExpression(normalize(expr)).expression();
 }
 
+// Replaces a condition by TRUE in expr. The parts of an AND are looked for one by
+// one, as expr may only have some of them. The inside of a comparison isn't
+// searched: the condition n holds for any number but 0, so n < 9 can't become
+// TRUE < 9.
+function assume(expr: Expression, condition: Expression): Expression {
+  if (condition instanceof Expression.Binary && condition.operator === "AND")
+    return assume(assume(expr, condition.left), condition.right);
+  if (expr.equals(condition)) return new Expression.Literal(true);
+  if (!(expr instanceof Expression.Binary)) return expr;
+  const { operator, left, right } = expr;
+  if (operator === "AND")
+    return Expression.and(assume(left, condition), assume(right, condition));
+  if (operator === "OR")
+    return Expression.or(assume(left, condition), assume(right, condition));
+  return expr;
+}
+
+// Returns a filter for the same rows as expr among those in `within`. It can be
+// anything for other rows, so it's often shorter.
+export function minimizeWithin(
+  expr: Expression,
+  within: Expression,
+): Expression {
+  // Minimizing would drop `within` from expr too, but slowly if it's a long list
+  // of IDs, as the other conditions are first repeated for each of them
+  const clause = Clause.fromExpression(normalize(assume(expr, within)));
+  const withinClause = Clause.fromExpression(normalize(within));
+
+  const context = new SynthContext();
+  const minterms = clause.getMinterms(context, 0b100);
+  const outside = withinClause.getMinterms(context, 0b011);
+
+  // A long list of IDs that only `within` names would be slow. So none of them
+  // are added to the result, and the rules between two of them are left out.
+  const named = new Set(
+    [...minterms, ...context.getDcSet(minterms)].flat().map(litVar),
+  );
+  const isNamed = (l: number): boolean => named.has(litVar(l));
+  const rules = context
+    .getDcSet([...minterms, ...outside])
+    .filter((rule) => rule.length !== 2 || rule.some(isNamed));
+
+  const minimized = espresso(minterms, [...rules, ...outside], {
+    canLower: isNamed,
+    bias: context.bias,
+  });
+  return context.toExpression(minimized);
+}
+
 export function unionDiff(
   expr1: Expression,
   expr2: Expression,

@@ -20,7 +20,12 @@ import {
   untracked,
 } from "./signals.ts";
 import { SkewedDate } from "./skewed-date.ts";
-import { subtract, covers, minimize } from "../lib/common/expression/synth.ts";
+import {
+  subtract,
+  covers,
+  minimize,
+  minimizeWithin,
+} from "../lib/common/expression/synth.ts";
 import {
   bookmarkToExpression,
   compareFunction,
@@ -223,46 +228,49 @@ function isFalse(exp: Expression): boolean {
   return exp instanceof Expression.Literal && !exp.value;
 }
 
-// An espresso satisfiability check, memoized by the filter pair. Filters are
-// immutable, and a region's filter object survives its state transitions
-// (stale/fresh copies share it), so a footprint's relationship to a query
-// filter is computed once — not once per region mutation. The WeakMaps let
-// entries die with either filter.
-const intersectsMemo = new WeakMap<Expression, WeakMap<Expression, boolean>>();
-function intersects(a: Expression, b: Expression): boolean {
-  let byB = intersectsMemo.get(a);
-  if (!byB) {
-    byB = new WeakMap();
-    intersectsMemo.set(a, byB);
-  }
-  let result = byB.get(b);
-  if (result == null) {
-    result = !covers(new Expression.Literal(false), Expression.and(a, b));
-    byB.set(b, result);
-  }
-  return result;
-}
-
-// The area the regions cover, simplified so that the boundaries between
-// adjacent regions drop out. Otherwise paginate() splits what isn't covered
-// along each of them, for every sorted column. Memoized one region at a time,
-// so adding a region only takes one more step.
-const NOTHING: Expression = new Expression.Literal(false);
-const coverageMemo = new WeakMap<Expression, WeakMap<Expression, Expression>>();
-function coverageOf(regions: Region[]): Expression {
-  return regions.reduce((covered, { filter }) => {
-    let byFilter = coverageMemo.get(covered);
-    if (!byFilter) {
-      byFilter = new WeakMap();
-      coverageMemo.set(covered, byFilter);
+// Remembers the result for each pair of filters. Filters are immutable, and a
+// region's filter object survives its state transitions (stale/fresh copies
+// share it), so this is computed once per footprint, not once per region
+// mutation. The WeakMaps let entries die with either filter.
+function memoize<T>(
+  f: (a: Expression, b: Expression) => T,
+): (a: Expression, b: Expression) => T {
+  const memo = new WeakMap<Expression, WeakMap<Expression, T>>();
+  return (a, b) => {
+    let byB = memo.get(a);
+    if (!byB) {
+      byB = new WeakMap();
+      memo.set(a, byB);
     }
-    let result = byFilter.get(filter);
-    if (!result) {
-      result = minimize(Expression.or(covered, filter));
-      byFilter.set(filter, result);
+    let result = byB.get(b);
+    if (result === undefined) {
+      result = f(a, b);
+      byB.set(b, result);
     }
     return result;
-  }, NOTHING);
+  };
+}
+
+// An espresso satisfiability check
+const intersects = memoize(
+  (a, b) => !covers(new Expression.Literal(false), Expression.and(a, b)),
+);
+
+const within = memoize(minimizeWithin);
+
+const combine = memoize((a, b) => minimize(Expression.or(a, b)));
+
+// The area of the filter that the regions cover, simplified so that the
+// boundaries between adjacent regions drop out. Otherwise paginate() splits what
+// isn't covered along each of them, for every sorted column. Combined one region
+// at a time, so that these boundaries are gone before the next region is added.
+// Combining them all at once can take many seconds.
+const NOTHING: Expression = new Expression.Literal(false);
+function coverageOf(regions: Region[], filter: Expression): Expression {
+  return regions.reduce(
+    (covered, region) => combine(covered, within(region.filter, filter)),
+    NOTHING,
+  );
 }
 
 function unionOf(filters: Expression[]): Expression {
@@ -716,7 +724,7 @@ class ResourceStore {
       intersects(r.filter, filter),
     );
     const fresh = regions.filter((r) => servable(r, freshness));
-    const afterGap = paginate(coverageOf(fresh), filter, sort);
+    const afterGap = paginate(coverageOf(fresh, filter), filter, sort);
     const rows = this.findMatchingObjects(before(afterGap), sort);
     if (rows.length >= limit || isFalse(afterGap)) {
       complete(rows[limit - 1]);
@@ -729,7 +737,7 @@ class ResourceStore {
       const withData = regions.filter((r) => r.timestamp > 0);
       const notShown =
         withData.length > fresh.length
-          ? paginate(coverageOf(withData), filter, sort)
+          ? paginate(coverageOf(withData, filter), filter, sort)
           : afterGap;
       area.set(before(notShown));
     }

@@ -169,22 +169,23 @@ export function paginate(
 
   const context = new SynthContext();
 
-  const expr1Minterms = synth1.getMinterms(context, 0b100);
-  const expr2MintermsC = synth2.getMinterms(context, 0b011);
+  const fetchedMinterms = synth1.getMinterms(context, 0b100);
+  const toFetchMinterms = synth2.getMinterms(context, 0b100);
 
-  // Minimized, as complement() spells out what the DC set rules out, e.g. every
-  // other ID in the filter next to each one
+  // Minimized, as complement() spells out what the DC set rules out
   const gaps = context.minimize(
-    complement([
-      ...expr1Minterms,
-      ...expr2MintermsC,
-      ...context.getDcSet([...expr1Minterms, ...expr2MintermsC]),
-    ]),
+    complement([...fetchedMinterms, ...context.getDcSet(fetchedMinterms)]),
+  );
+
+  // The parts of the gaps that are in `toFetch`. One pair at a time, as leaving
+  // it to complement() is slow if `toFetch` is a long list of IDs.
+  const gapsToFetch = toFetchMinterms.flatMap((m) =>
+    gaps.flatMap((gap) => context.minimize([[...m, ...gap]])),
   );
 
   // One gap at a time, as minimizing all of them together is slow
   const sortEntries = Object.entries(sort);
-  const afterGap = gaps.reduce<Minterm[]>(
+  const afterGap = gapsToFetch.reduce<Minterm[]>(
     (cur, gap) =>
       context.minimize([...cur, ...getCover(context, gap, sortEntries)]),
     [],

@@ -3,6 +3,7 @@ import assert from "node:assert";
 import {
   covers,
   minimize,
+  minimizeWithin,
   unionDiff,
   subtract,
   areEquivalent,
@@ -201,6 +202,22 @@ void test("minimize", () => {
   ];
   for (const [input, output] of valueCases)
     assert.strictEqual(minimize(Expression.parse(input)).toString(), output);
+});
+
+void test("minimizeWithin", () => {
+  const cases = [
+    ["(id = 'a' OR id = 'b') AND n <= 5", "id = 'a' OR id = 'b'", "n <= 5"],
+    ["(id = 'a' OR id = 'b') AND n <= 5", "id = 'a' AND n > 2", "n <= 5"],
+    ["n > 5 AND n < 20", "n > 10", "n < 20"],
+    ["n AND n < 3", "n", "n < 3"],
+  ];
+  for (const [input, within, output] of cases) {
+    const min = minimizeWithin(
+      Expression.parse(input),
+      Expression.parse(within),
+    );
+    assert.strictEqual(min.toString(), output);
+  }
 });
 
 void test("unionDiff", () => {
