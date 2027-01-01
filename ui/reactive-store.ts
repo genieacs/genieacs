@@ -724,12 +724,16 @@ class ResourceStore {
       intersects(r.filter, filter),
     );
     const fresh = regions.filter((r) => servable(r, freshness));
-    const afterGap = paginate(coverageOf(fresh, filter), filter, sort);
+    let afterGap = paginate(coverageOf(fresh, filter), filter, sort);
     const rows = this.findMatchingObjects(before(afterGap), sort);
     if (rows.length >= limit || isFalse(afterGap)) {
       complete(rows[limit - 1]);
       return;
     }
+
+    // With no rows to reuse, request the whole page. Leaving out an area that's
+    // known to be empty saves nothing, and makes the filters longer.
+    if (!rows.length) afterGap = new Expression.Literal(true);
 
     // Stale rows are shown too while the page loads, but areas with no data yet
     // don't count as loaded
@@ -1077,8 +1081,8 @@ class ResourceStore {
   // Eviction policy: regions outlive queries (a landed response is retained
   // for the benefit of every query, including later ones), but a region no
   // live demand overlaps is dropped. Whole-region pinning by overlap is what
-  // gives cache reuse across immediate navigations (list → detail → back:
-  // the detail query pins the list's region), and dropping at orphan time
+  // gives cache reuse across immediate navigations (list → detail: the
+  // detail query pins the list's region), and dropping at orphan time
   // bounds the cache by the live pin set — a store whose last query dies is
   // flushed entirely. A pending region pruned mid-flight makes its land a
   // no-op — nobody needs the response. Regions can also be trimmed to just what

@@ -98,6 +98,8 @@ document.body.append(
   div(createDrawer()),
 );
 
+let shownPath: string | null = null;
+
 async function handleRoute(
   route: string,
   params: URLSearchParams,
@@ -109,10 +111,15 @@ async function handleRoute(
     return;
   }
 
+  // Only the parameters change when a list is sorted or filtered, so the data
+  // already loaded is kept
+  const path = location.pathname;
+  const refresh = path !== shownPath;
+
   // Captured before page.init so the incoming page's freshly-fetched data
   // (timestamped after this point) isn't treated as stale below.
   const now = Date.now();
-  store.setTimestamp(now);
+  if (refresh) store.setTimestamp(now);
 
   // Refresh stale cached queries for the new view, deferred until after the
   // outgoing page has been swapped out (pageSignal/rootSignal set below) and
@@ -125,7 +132,8 @@ async function handleRoute(
   // are navigating away from. Uses the captured `now` so the incoming page's
   // just-fetched data isn't re-invalidated.
   const refreshNewView = (): void => {
-    globalThis.setTimeout(() => invalidate(now), 0);
+    if (refresh) globalThis.setTimeout(() => invalidate(now), 0);
+    shownPath = path;
   };
 
   let pageEl: HTMLElement;
