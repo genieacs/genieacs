@@ -260,15 +260,15 @@ const within = memoize(minimizeWithin);
 
 const combine = memoize((a, b) => minimize(Expression.or(a, b)));
 
-// The area of the filter that the regions cover, simplified so that the
-// boundaries between adjacent regions drop out. Otherwise paginate() splits what
-// isn't covered along each of them, for every sorted column. Combined one region
-// at a time, so that these boundaries are gone before the next region is added.
-// Combining them all at once can take many seconds.
+// The part of the filter that the areas cover, simplified so that the boundaries
+// between adjacent areas drop out. Otherwise paginate() splits what isn't covered
+// along each of them, for every sorted column. Combined one area at a time, so
+// that these boundaries are gone before the next area is added. Combining them
+// all at once can take many seconds.
 const NOTHING: Expression = new Expression.Literal(false);
-function coverageOf(regions: Region[], filter: Expression): Expression {
-  return regions.reduce(
-    (covered, region) => combine(covered, within(region.filter, filter)),
+function coverageOf(areas: Expression[], filter: Expression): Expression {
+  return areas.reduce(
+    (covered, area) => combine(covered, within(area, filter)),
     NOTHING,
   );
 }
@@ -699,6 +699,19 @@ class ResourceStore {
     });
   }
 
+  // The areas that the given regions cover. If they cover a query's whole area,
+  // that replaces its regions: a single filter, rather than one per request.
+  private areasOf(regions: Region[]): Expression[] {
+    const areas = [...this.fetchQueries.values()]
+      .filter((e) => e.complete)
+      .filter((e) => e.overlap.get().every((r) => regions.includes(r)))
+      .map((e) => e.area.get());
+    const others = regions.filter(
+      (r) => !areas.some((area) => covers(area, r.filter)),
+    );
+    return [...areas, ...others.map((r) => r.filter)];
+  }
+
   // Request the rows a page is missing. The rows loaded from the top are left
   // out, but not those after the first gap, so that the last row returned is
   // the page's last row.
@@ -724,7 +737,11 @@ class ResourceStore {
       intersects(r.filter, filter),
     );
     const fresh = regions.filter((r) => servable(r, freshness));
-    let afterGap = paginate(coverageOf(fresh, filter), filter, sort);
+    let afterGap = paginate(
+      coverageOf(this.areasOf(fresh), filter),
+      filter,
+      sort,
+    );
     const rows = this.findMatchingObjects(before(afterGap), sort);
     if (rows.length >= limit || isFalse(afterGap)) {
       complete(rows[limit - 1]);
@@ -741,7 +758,7 @@ class ResourceStore {
       const withData = regions.filter((r) => r.timestamp > 0);
       const notShown =
         withData.length > fresh.length
-          ? paginate(coverageOf(withData, filter), filter, sort)
+          ? paginate(coverageOf(this.areasOf(withData), filter), filter, sort)
           : afterGap;
       area.set(before(notShown));
     }
