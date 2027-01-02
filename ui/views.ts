@@ -144,8 +144,8 @@ function doTask(node: SignalizedViewNode): ViewElement {
     } | null;
     if (!arg) return null;
     const res = node.attributes["res"] as StateSignal<string>;
-    const task: any = Object.assign({}, arg);
-    if (arg.commit) {
+    const { commit, ...task }: any = arg;
+    if (commit) {
       if (res) res.set("pending");
       const signal = abortSignal();
       taskQueue
